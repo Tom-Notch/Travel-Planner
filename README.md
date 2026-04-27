@@ -13,7 +13,7 @@ sync, fully agent-editable from Claude Code.
 ## Design principles
 
 1. **Source code in git, trip data in local cache.** Everything under `plans/`
-   is gitignored. The repo is a *codebase*; clone it, configure for your trip,
+   is gitignored. The repo is a _codebase_; clone it, configure for your trip,
    and your trip data stays on your machine.
 1. **Agent-native.** A project skill at `.claude/skills/travel-planner/SKILL.md`
    teaches Claude (and Codex / Cursor agents) how to read & write the trip
@@ -55,7 +55,7 @@ travel-planner snapshot load sample-plan-A
 travel-planner serve --open
 ```
 
-Or, simpler: open this repo in Claude Code and ask *"plan my Hawaii trip"*.
+Or, simpler: open this repo in Claude Code and ask _"plan my Hawaii trip"_.
 The project-local skill at `.claude/skills/travel-planner/SKILL.md` walks the
 rest.
 
@@ -101,11 +101,11 @@ travel-planner snapshot diff plan-a plan-b               # show what differs
 
 The skill at `.claude/skills/travel-planner/SKILL.md` handles:
 
-- *"Add Hanauma Bay to day 2 at 10am"* — geocodes, slots, recomputes travel times
-- *"What's the gap on day 4?"* — runs the time engine
-- *"Move Pearl Harbor to day 3 — what breaks?"* — what-if planner
-- *"Build the PDF guidebook"* — wraps `travel-planner build`
-- *"Push it to my Google Calendar"* — uses Calendar MCP
+- _"Add Hanauma Bay to day 2 at 10am"_ — geocodes, slots, recomputes travel times
+- _"What's the gap on day 4?"_ — runs the time engine
+- _"Move Pearl Harbor to day 3 — what breaks?"_ — what-if planner
+- _"Build the PDF guidebook"_ — wraps `travel-planner build`
+- _"Push it to my Google Calendar"_ — uses Calendar MCP
 
 ## Tech stack
 

@@ -48,7 +48,7 @@ travel-planner version
 
 ## Hooks (live in `.claude/settings.json`)
 
-- **PostToolUse on Edit/Write of `plans/active/**/*.yaml,*.md`**: recompute
+- **PostToolUse on Edit/Write of `plans/active/**/_.yaml,_.md`\*\*: recompute
   travel times, regenerate static build artifacts, broadcast over WebSocket.
 - **Stop**: print session diff summary ("added 3 places to day 2; day 4 still
   has 2.5h gap 14:00-16:30").
@@ -64,7 +64,7 @@ travel-planner version
 
 ## Orchestration playbook (the agent's job)
 
-When the user says *"plan my trip"* / *"add Hanauma Bay to day 2"* / *"what's the gap on day 4"*:
+When the user says _"plan my trip"_ / _"add Hanauma Bay to day 2"_ / _"what's the gap on day 4"_:
 
 ### Setup phase (skip if already done)
 
@@ -74,7 +74,6 @@ When the user says *"plan my trip"* / *"add Hanauma Bay to day 2"* / *"what's th
    directions, distance matrix, weather, Street View).
 
 1. If no snapshot exists yet (`plans/snapshots/` is empty):
-
    - Offer to migrate from a sibling archived-trip repo if it exists.
    - Otherwise run `travel-planner init` and ask the 5 questions: title,
      start_date, end_date, primary_destination, headcount.
@@ -143,7 +142,7 @@ In `.claude/settings.json`:
 ## What this project intentionally is NOT
 
 - Not a booking platform — execution / payment is out of scope. This is a
-  *planner*. Once the plan is locked, you book externally.
+  _planner_. Once the plan is locked, you book externally.
 - Not collaborative — single user. If you need to share, export the static
   build folder or PDF.
 - Not deployed — the web UI is local-only. Never deploy to a public URL.

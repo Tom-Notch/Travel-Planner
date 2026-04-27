@@ -72,7 +72,7 @@ Mirrors Housing-Radar's discipline: **source code in git, trip data local.**
 - Gitignored: `plans/` (the entire trip data tree), `output/`, `web/dist/`,
   `.claude/`, `config.yaml`, `.env`
 
-A fresh clone is a *codebase*. You configure your one trip and your data
+A fresh clone is a _codebase_. You configure your one trip and your data
 stays local.
 
 ## Design choices we deliberately picked
@@ -92,7 +92,7 @@ stays local.
 - Collaboration / sharing (single user)
 - Mobile native (responsive web is good enough for local viewing)
 - Day-of GPS tracking ("you're 5 min from your next item")
-- Direct booking (call Stripe / Expedia / etc.) — *plan, don't execute*
+- Direct booking (call Stripe / Expedia / etc.) — _plan, don't execute_
 - Public deploy (UI is loopback-only)
 - Email confirmation auto-import (later — Gmail MCP is wired)
 
