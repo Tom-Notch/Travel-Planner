@@ -74,6 +74,7 @@ When the user says _"plan my trip"_ / _"add Hanauma Bay to day 2"_ / _"what's th
    directions, distance matrix, weather, Street View).
 
 1. If no snapshot exists yet (`plans/snapshots/` is empty):
+
    - Offer to migrate from a sibling archived-trip repo if it exists.
    - Otherwise run `travel-planner init` and ask the 5 questions: title,
      start_date, end_date, primary_destination, headcount.
