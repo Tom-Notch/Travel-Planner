@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniforge-version: latest
+          activate-environment: travel-planner
+          environment-file: environment.yml
+          auto-activate-base: false
+
+      - name: Install Python deps via uv
+        run: uv pip install -e '.[dev]'
+
+      - name: Lint
+        run: ruff check .
+
+      - name: Test
+        run: pytest --cov=travel_planner --cov-report=term
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web deps
+        working-directory: web
+        run: npm ci
+
+      - name: Type check
+        working-directory: web
+        run: npx astro check
+
+      - name: Build
+        working-directory: web
+        run: npm run build
+
+      - name: Vitest
+        working-directory: web
+        run: npx vitest run --coverage
+
+      - name: Install Playwright browsers
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+
+      - name: Playwright E2E
+        working-directory: web
+        run: npx playwright test
+        env:
+          # E2E spins up the dev server, which fetches /api from FastAPI.
+          # CI runs the frontend test against a backend started in a sidecar step
+          # — for now, the test smoke-checks the static page shell only.
+          GOOGLE_MAPS_API_KEY: ""

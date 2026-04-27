@@ -5,7 +5,7 @@ import { TripMap } from './TripMap';
 import { api } from '@/lib/api';
 import { useTripStore } from '@/stores/trip';
 
-export function MapApp(): JSX.Element {
+export function MapApp() {
   const { bundle, loading, error, load } = useTripStore();
   const [mapsKey, setMapsKey] = useState<string | null>(null);
 

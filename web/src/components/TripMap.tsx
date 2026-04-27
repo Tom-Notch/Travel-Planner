@@ -13,7 +13,7 @@ interface Props {
 const DEFAULT_CENTER = { lat: 21.3099, lng: -157.8581 }; // Honolulu
 const MAP_CONTAINER_STYLE = { width: '100%', height: '100%' };
 
-export function TripMap({ trip, apiKey }: Props): JSX.Element {
+export function TripMap({ trip, apiKey }: Props) {
   const { isLoaded } = useJsApiLoader({
     googleMapsApiKey: apiKey,
     id: 'travel-planner-google-map',

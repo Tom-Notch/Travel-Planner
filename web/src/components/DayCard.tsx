@@ -11,7 +11,7 @@ interface Props {
   places: Record<string, Place>;
 }
 
-export function DayCard({ day, index, places }: Props): JSX.Element {
+export function DayCard({ day, index, places }: Props) {
   const { expandedDayDate, setExpandedDay } = useUIStore();
   const isExpanded = expandedDayDate === day.date;
   const { weekday, monthDay } = formatDate(day.date);

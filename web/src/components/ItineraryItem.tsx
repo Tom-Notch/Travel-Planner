@@ -18,7 +18,7 @@ const TYPE_EMOJI: Record<string, string> = {
   note: '📝',
 };
 
-export function ItineraryItem({ item, place, index }: Props): JSX.Element {
+export function ItineraryItem({ item, place, index }: Props) {
   const { hoveredItemId, selectedItemId, setHoveredItem, setSelectedItem } = useUIStore();
   const isHover = hoveredItemId === item.id;
   const isSelected = selectedItemId === item.id;

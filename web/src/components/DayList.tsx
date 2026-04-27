@@ -5,7 +5,7 @@ interface Props {
   trip: Trip;
 }
 
-export function DayList({ trip }: Props): JSX.Element {
+export function DayList({ trip }: Props) {
   return (
     <div className="flex flex-col gap-2 p-3">
       <header className="px-1 pb-2 border-b border-zinc-200 dark:border-zinc-800 mb-1">
