@@ -1,0 +1,152 @@
+# CLAUDE.md — Travel-Planner
+
+Project-local instructions for any Claude Code / Codex / Cursor session inside
+this repo. **This file IS the canonical source of agent guidance** — the
+optional `.claude/skills/travel-planner/SKILL.md` is gitignored per-machine
+state and (if it exists) just points back here.
+
+## Source-vs-cache split (KEY PRINCIPLE)
+
+- **Tracked in git:** Python source under `travel_planner/`, frontend source
+  under `web/`, skill, hooks, configs, docs.
+- **NEVER commit:** anything under `plans/` (entire user trip data tree).
+  `.gitignore` enforces this.
+- **`plans/.gitkeep`** exists only so the directory survives clean clones; the
+  rest is local cache.
+
+## When the user says "plan my trip" / "find me an itinerary" / "Hawaii"
+
+Activate the `.claude/skills/travel-planner` skill. It walks them through:
+
+1. `cp .env.example .env` if needed; ask which keys they have.
+2. If `plans/active/trip.yaml` doesn't exist → 5-question setup, OR offer
+   `travel-planner snapshot load sample-plan-A` if any snapshot exists.
+3. If active trip exists → start the server and open the UI.
+
+## Python environment
+
+`conda + uv`, NOT venv. If env doesn't exist:
+
+```bash
+conda env create -f environment.yml
+conda activate travel-planner
+uv pip install -e '.[dev]'
+```
+
+## CLI surface
+
+```bash
+travel-planner init                          # 5-question new trip
+travel-planner build [--open]                # static HTML build to plans/output/
+travel-planner serve [--open]                # FastAPI at localhost:8787
+travel-planner snapshot save <name>          # snapshot active state
+travel-planner snapshot load <name>          # switch active to snapshot
+travel-planner snapshot list                 # list snapshots
+travel-planner snapshot diff <a> <b>         # show what differs
+travel-planner version
+```
+
+## Hooks (live in `.claude/settings.json`)
+
+- **PostToolUse on Edit/Write of `plans/active/**/*.yaml,*.md`**: recompute
+  travel times, regenerate static build artifacts, broadcast over WebSocket.
+- **Stop**: print session diff summary ("added 3 places to day 2; day 4 still
+  has 2.5h gap 14:00-16:30").
+
+## Style
+
+- Python: PEP 8, type-annotated everything, immutable dataclasses where
+  possible, ruff + mypy strict.
+- TypeScript: strict mode, Zustand for client state, TanStack Query for
+  server state.
+- Markdown days: front-matter YAML for structure, free-form prose underneath
+  for human notes.
+
+## Orchestration playbook (the agent's job)
+
+When the user says *"plan my trip"* / *"add Hanauma Bay to day 2"* / *"what's the gap on day 4"*:
+
+### Setup phase (skip if already done)
+
+1. If `.env` doesn't exist: `cp .env.example .env`. Tell the user it's safe to
+   leave any key blank — the planner falls back to free/cached behavior.
+   `GOOGLE_MAPS_API_KEY` is the most-impactful single key (unlocks places,
+   directions, distance matrix, weather, Street View).
+
+2. If no snapshot exists yet (`plans/snapshots/` is empty):
+   - Offer to migrate from a sibling archived-trip repo if it exists.
+   - Otherwise run `travel-planner init` and ask the 5 questions: title,
+     start_date, end_date, primary_destination, headcount.
+
+3. If a snapshot exists but no `plans/current.yaml`: prompt user to pick one
+   via `travel-planner snapshot load <name>`.
+
+### Run phase
+
+4. Default mode is `serve`. Run `travel-planner serve --open` and tell user
+   the UI is at `http://127.0.0.1:8787` (with proxy from Astro at `:4321`
+   in dev).
+
+5. For static export: `travel-planner build --open` produces a single
+   `plans/output/` folder you can email or take offline.
+
+### Edit phase (the killer feature)
+
+When the user asks to add/move/remove items:
+
+1. **Resolve places before writing.** If the item references a new location,
+   call `mcp__google-maps__maps_geocode` (or `maps_search_places`) first to
+   get coords. Cache the Place under
+   `plans/snapshots/<active>/places/<slug>.json`.
+
+2. **Write structured YAML.** Items live in
+   `plans/snapshots/<active>/days/<YYYY-MM-DD>.yaml`. Each Item has:
+   `id, type, title, place_id, time_window, cost_estimate_per_person,
+   booking_url, tags`.
+
+3. **Don't recompute legs by hand.** The time engine
+   (`travel_planner/time_engine.py`) handles distance + gap detection.
+   Just save and refresh the UI.
+
+4. **Surface conflicts.** After every write, run `travel_planner.time_engine`
+   on the affected day and tell the user about overlaps or sub-30min
+   transit-not-feasible windows.
+
+### What-if scenarios
+
+- `travel-planner snapshot save <name>` — branch a new scenario.
+- `travel-planner snapshot diff <a> <b>` — show what differs.
+- Use this freely. Cheap to create, easy to discard.
+
+## Recommended hooks (set these up locally; not committed)
+
+In `.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "command": "travel-planner build --quiet || true"
+      }
+    ],
+    "Stop": [
+      {
+        "command": "echo 'Session ended. Run `travel-planner serve --open` to view.'"
+      }
+    ]
+  }
+}
+```
+
+## What this project intentionally is NOT
+
+- Not a booking platform — execution / payment is out of scope. This is a
+  *planner*. Once the plan is locked, you book externally.
+- Not collaborative — single user. If you need to share, export the static
+  build folder or PDF.
+- Not deployed — the web UI is local-only. Never deploy to a public URL.
+- Not a Wanderlog clone — Wanderlog is great at what it does. This trades
+  Wanderlog's mobile / sync / collaboration for agent-editability + git
+  versioning of source code.

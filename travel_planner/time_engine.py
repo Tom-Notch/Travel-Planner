@@ -1,0 +1,157 @@
+"""Time arithmetic for itineraries.
+
+Two responsibilities for v1:
+  1. Compute legs (travel time + distance) between consecutive items in a day,
+     using Google Maps Distance Matrix when available, falling back to a
+     haversine + average-driving-speed estimate.
+  2. Detect gaps + over-stuffed days based on TimeWindows.
+
+The Google Maps client is supplied externally (via the FastAPI server's MCP
+proxy or a thin httpx wrapper); this module is pure-data so it stays unit
+testable.
+"""
+
+from __future__ import annotations
+
+import math
+from datetime import datetime, time, timedelta
+from typing import Protocol
+
+from travel_planner.models import Day, GapWarning, Item, Leg, Place, Trip
+
+
+class DistanceProvider(Protocol):
+    def driving_seconds_meters(
+        self, origin: tuple[float, float], destination: tuple[float, float]
+    ) -> tuple[int, int]:  # (seconds, meters)
+        ...
+
+
+class HaversineFallback:
+    """Free, no-API estimator. Assumes 35 km/h average urban driving."""
+
+    AVERAGE_KMH = 35.0
+
+    def driving_seconds_meters(
+        self, origin: tuple[float, float], destination: tuple[float, float]
+    ) -> tuple[int, int]:
+        meters = _haversine_meters(origin, destination)
+        seconds = int((meters / 1000.0 / self.AVERAGE_KMH) * 3600)
+        return seconds, int(meters)
+
+
+def _haversine_meters(a: tuple[float, float], b: tuple[float, float]) -> float:
+    r = 6_371_000.0  # earth radius m
+    lat1, lon1 = math.radians(a[0]), math.radians(a[1])
+    lat2, lon2 = math.radians(b[0]), math.radians(b[1])
+    dlat = lat2 - lat1
+    dlon = lon2 - lon1
+    h = math.sin(dlat / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(h))
+
+
+def compute_legs_for_day(
+    day: Day, places: dict[str, Place], provider: DistanceProvider
+) -> list[Leg]:
+    """Compute legs between consecutive geocoded items in a day."""
+    legs: list[Leg] = []
+    geocoded = [
+        (i, places.get(i.place_id)) for i in day.items if i.place_id
+    ]
+    geocoded = [(i, p) for (i, p) in geocoded if p and p.lat is not None and p.lng is not None]
+
+    for (a_item, a_place), (b_item, b_place) in zip(geocoded, geocoded[1:], strict=False):
+        seconds, meters = provider.driving_seconds_meters(
+            (a_place.lat, a_place.lng),  # type: ignore[arg-type]
+            (b_place.lat, b_place.lng),  # type: ignore[arg-type]
+        )
+        legs.append(
+            Leg(
+                from_item_id=a_item.id,
+                to_item_id=b_item.id,
+                from_place_id=a_place.id,
+                to_place_id=b_place.id,
+                duration_seconds=seconds,
+                distance_meters=meters,
+                mode="driving",
+            )
+        )
+    return legs
+
+
+def compute_gaps_for_day(day: Day) -> list[GapWarning]:
+    """Find gaps > 60min and overlaps between TimeWindow-bearing items."""
+    out: list[GapWarning] = []
+    timed = [i for i in day.items if i.time_window and i.time_window.start]
+    timed.sort(key=lambda i: i.time_window.start)  # type: ignore[union-attr,arg-type]
+
+    for prev, nxt in zip(timed, timed[1:], strict=False):
+        prev_end = _end_of(prev) or _start_of(prev)
+        next_start = _start_of(nxt)
+        if prev_end is None or next_start is None:
+            continue
+        prev_dt = datetime.combine(day.date, prev_end)
+        next_dt = datetime.combine(day.date, next_start)
+        delta = (next_dt - prev_dt).total_seconds()
+        if delta < 0:
+            out.append(
+                GapWarning(
+                    day_date=day.date,
+                    after_item_id=prev.id,
+                    before_item_id=nxt.id,
+                    gap_seconds=int(delta),
+                    severity="error",
+                    message=(
+                        f"{prev.title} ends at {prev_end.strftime('%H:%M')} but "
+                        f"{nxt.title} starts at {next_start.strftime('%H:%M')} — "
+                        f"overlap of {int(-delta // 60)} min"
+                    ),
+                )
+            )
+        elif delta > 60 * 60:
+            out.append(
+                GapWarning(
+                    day_date=day.date,
+                    after_item_id=prev.id,
+                    before_item_id=nxt.id,
+                    gap_seconds=int(delta),
+                    severity="info",
+                    message=(
+                        f"Free time {prev_end.strftime('%H:%M')}–"
+                        f"{next_start.strftime('%H:%M')} "
+                        f"({int(delta // 60)} min) between {prev.title} and {nxt.title}"
+                    ),
+                )
+            )
+    return out
+
+
+def _start_of(item: Item) -> time | None:
+    if not item.time_window:
+        return None
+    return item.time_window.start
+
+
+def _end_of(item: Item) -> time | None:
+    if not item.time_window:
+        return None
+    if item.time_window.end:
+        return item.time_window.end
+    if item.time_window.start and item.time_window.duration_minutes:
+        dt = datetime.combine(
+            datetime.today().date(), item.time_window.start
+        ) + timedelta(minutes=item.time_window.duration_minutes)
+        return dt.time()
+    return None
+
+
+def all_legs(trip: Trip, provider: DistanceProvider) -> dict[str, list[Leg]]:
+    """Return {day_iso: [Leg]} across the whole trip."""
+    return {d.date.isoformat(): compute_legs_for_day(d, trip.places, provider) for d in trip.days}
+
+
+def all_gaps(trip: Trip) -> list[GapWarning]:
+    out: list[GapWarning] = []
+    for d in trip.days:
+        out.extend(compute_gaps_for_day(d))
+    return out

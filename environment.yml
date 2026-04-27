@@ -1,0 +1,20 @@
+%YAML 1.2
+---
+# Conda provides dependencies that are not available (or not practical) via PyPI/uv:
+#   - Python 3.12
+#   - uv (fast pip replacement; manages all our PyPI deps)
+#
+# Do not list PyPI-distributed Python libraries here. Install those with uv after activation:
+#   conda env create -f environment.yml
+#   conda activate travel-planner
+#   uv pip install -e '.[dev]'
+
+name: travel-planner
+
+channels:
+  - conda-forge
+
+dependencies:
+  - python=3.12
+  - pip>=23
+  - uv

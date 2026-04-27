@@ -1,0 +1,197 @@
+"""FastAPI sidecar — serves the Trip JSON to the Astro frontend.
+
+Boundary contract::
+
+    GET  /api/trip                       → full Trip aggregate
+    GET  /api/days                       → list of day dates with summary
+    GET  /api/days/{date}                → single day + computed legs + gaps
+    GET  /api/places/{id}                → cached Place metadata
+    GET  /api/budget                     → rolled-up budget snapshot
+    GET  /api/snapshots                  → list of snapshots + which is active
+    POST /api/snapshots/load/{name}      → switch active snapshot
+    GET  /api/health
+    GET  /api/maps-key                   → frontend pulls Google Maps JS key from here
+                                            (loopback-only; settings.local.json never leaves disk)
+
+WebSocket /ws broadcasts a `{event: "trip_changed"}` whenever the file
+watcher detects edits under plans/active/. (v1: file watcher TODO; right now
+the frontend can refetch on demand.)
+"""
+
+from __future__ import annotations
+
+from datetime import date as date_t
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from travel_planner.config import (
+    OUTPUT_DIR,
+    PLANS_ROOT,
+    SNAPSHOTS_DIR,
+    Settings,
+    active_snapshot_dir,
+)
+from travel_planner.models import Trip
+from travel_planner.storage import (
+    current_snapshot_name,
+    list_snapshots,
+    load_trip,
+    set_current_snapshot,
+)
+from travel_planner.time_engine import (
+    HaversineFallback,
+    all_gaps,
+    all_legs,
+)
+
+app = FastAPI(
+    title="Travel-Planner",
+    description="Local trip-planner backend. Loopback-only. No auth.",
+    version="0.1.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:4321",
+        "http://127.0.0.1:4321",
+        "http://localhost:8787",
+        "http://127.0.0.1:8787",
+    ],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def _load_active() -> Trip:
+    try:
+        return load_trip(active_snapshot_dir())
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+
+
+@app.get("/api/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.get("/api/maps-key")
+def maps_key() -> dict[str, str]:
+    """Loopback-only — Google Maps JS SDK key for the frontend."""
+    s = Settings()
+    return {"key": s.GOOGLE_MAPS_API_KEY}
+
+
+@app.get("/api/trip")
+def get_trip() -> JSONResponse:
+    trip = _load_active()
+    provider = HaversineFallback()  # v1 fallback; Google Distance Matrix wired later
+    legs = all_legs(trip, provider)
+    gaps = all_gaps(trip)
+    payload = {
+        "trip": trip.model_dump(mode="json"),
+        "legs": {k: [leg.model_dump(mode="json") for leg in v] for k, v in legs.items()},
+        "gaps": [g.model_dump(mode="json") for g in gaps],
+    }
+    return JSONResponse(payload)
+
+
+@app.get("/api/days")
+def list_days() -> list[dict]:
+    trip = _load_active()
+    return [
+        {
+            "date": d.date.isoformat(),
+            "title": d.title,
+            "base": d.base,
+            "item_count": len(d.items),
+        }
+        for d in trip.days
+    ]
+
+
+@app.get("/api/days/{day_date}")
+def get_day(day_date: str) -> dict:
+    trip = _load_active()
+    try:
+        target = date_t.fromisoformat(day_date)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=f"bad date: {day_date}") from e
+    day = trip.day_for(target)
+    if not day:
+        raise HTTPException(status_code=404, detail=f"no day for {day_date}")
+
+    from travel_planner.time_engine import compute_gaps_for_day, compute_legs_for_day
+
+    provider = HaversineFallback()
+    return {
+        "day": day.model_dump(mode="json"),
+        "legs": [leg.model_dump(mode="json") for leg in compute_legs_for_day(day, trip.places, provider)],
+        "gaps": [g.model_dump(mode="json") for g in compute_gaps_for_day(day)],
+        "places": {
+            i.place_id: trip.places[i.place_id].model_dump(mode="json")
+            for i in day.items
+            if i.place_id and i.place_id in trip.places
+        },
+    }
+
+
+@app.get("/api/places/{place_id}")
+def get_place(place_id: str) -> dict:
+    trip = _load_active()
+    place = trip.place_for(place_id)
+    if not place:
+        raise HTTPException(status_code=404, detail=f"no place {place_id}")
+    return place.model_dump(mode="json")
+
+
+@app.get("/api/budget")
+def get_budget() -> dict:
+    trip = _load_active()
+    by_category: dict[str, float] = {}
+    for r in trip.reservations:
+        if r.cost_total is None:
+            continue
+        by_category[r.type.value] = by_category.get(r.type.value, 0.0) + r.cost_total
+    item_costs = 0.0
+    for d in trip.days:
+        for i in d.items:
+            if i.cost_total is not None:
+                item_costs += i.cost_total
+            elif i.cost_estimate_per_person is not None:
+                item_costs += i.cost_estimate_per_person * len(trip.people)
+    by_category["activities_unbooked"] = item_costs
+    return {
+        "by_category": by_category,
+        "total_estimated": sum(by_category.values()),
+        "ceiling": trip.budget.total_ceiling_usd,
+        "buffer_pct": trip.budget.buffer_pct,
+        "currency": trip.budget.currency,
+    }
+
+
+@app.get("/api/snapshots")
+def get_snapshots() -> dict:
+    return {
+        "snapshots": list_snapshots(PLANS_ROOT),
+        "active": current_snapshot_name(PLANS_ROOT),
+    }
+
+
+@app.post("/api/snapshots/load/{name}")
+def post_snapshots_load(name: str) -> dict:
+    if not (SNAPSHOTS_DIR / name).exists():
+        raise HTTPException(status_code=404, detail=f"snapshot {name} not found")
+    set_current_snapshot(PLANS_ROOT, name)
+    return {"active": name}
+
+
+# Serve the static build at root (so a single `serve` command can host everything).
+if (Path("web") / "dist").exists():
+    app.mount("/", StaticFiles(directory="web/dist", html=True), name="frontend")
+elif OUTPUT_DIR.exists():
+    app.mount("/output", StaticFiles(directory=str(OUTPUT_DIR), html=True), name="output")

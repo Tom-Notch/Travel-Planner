@@ -1,0 +1,95 @@
+import { motion, AnimatePresence } from 'framer-motion';
+
+import { ItineraryItem } from './ItineraryItem';
+import type { Day, Place } from '@/lib/types';
+import { cn, colorForDay, formatDate } from '@/lib/utils';
+import { useUIStore } from '@/stores/ui';
+
+interface Props {
+  day: Day;
+  index: number;
+  places: Record<string, Place>;
+}
+
+export function DayCard({ day, index, places }: Props): JSX.Element {
+  const { expandedDayDate, setExpandedDay } = useUIStore();
+  const isExpanded = expandedDayDate === day.date;
+  const { weekday, monthDay } = formatDate(day.date);
+  const color = colorForDay(index);
+
+  return (
+    <div
+      className={cn(
+        'border-l-4 bg-white dark:bg-zinc-900 rounded-r-md shadow-sm',
+        isExpanded && 'shadow-md'
+      )}
+      style={{ borderLeftColor: color }}
+    >
+      <button
+        onClick={() => setExpandedDay(isExpanded ? null : day.date)}
+        className="w-full flex items-center justify-between px-3 py-2.5 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800/50"
+      >
+        <div className="flex items-baseline gap-3 min-w-0">
+          <div className="shrink-0">
+            <div className="text-xs text-zinc-500 uppercase tracking-wide">{weekday}</div>
+            <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              {monthDay}
+            </div>
+          </div>
+          <div className="min-w-0">
+            {day.title && (
+              <div className="text-sm font-medium text-zinc-800 dark:text-zinc-200 truncate">
+                {day.title}
+              </div>
+            )}
+            <div className="text-xs text-zinc-500">
+              {day.items.length} item{day.items.length === 1 ? '' : 's'}
+              {day.base && <span className="ml-1.5 text-zinc-400">• {day.base}</span>}
+            </div>
+          </div>
+        </div>
+        <div className="text-zinc-400 text-xs">{isExpanded ? '▾' : '▸'}</div>
+      </button>
+
+      <AnimatePresence initial={false}>
+        {isExpanded && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            className="overflow-hidden"
+          >
+            <div className="px-2 pb-2 space-y-0.5">
+              {day.items.length === 0 ? (
+                <div className="text-xs text-zinc-400 px-2 py-3 italic">
+                  No items yet — ask the agent to add some.
+                </div>
+              ) : (
+                day.items.map((item, i) => (
+                  <motion.div
+                    key={item.id}
+                    initial={{ opacity: 0, x: -8 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ delay: i * 0.04, duration: 0.18 }}
+                  >
+                    <ItineraryItem
+                      item={item}
+                      place={item.place_id ? places[item.place_id] : undefined}
+                      index={i}
+                    />
+                  </motion.div>
+                ))
+              )}
+              {day.notes && (
+                <div className="px-2 pt-2 text-xs text-zinc-500 border-t border-zinc-100 dark:border-zinc-800 mt-2">
+                  {day.notes}
+                </div>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}

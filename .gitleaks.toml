@@ -1,0 +1,5 @@
+title = "Housing Radar gitleaks config"
+
+[allowlist]
+description = "Files that may legitimately contain key-shaped strings"
+paths = ['''\.env\.example$''', '''docs/superpowers/.*\.md$''']

@@ -1,0 +1,207 @@
+"""Read/write the on-disk Trip representation.
+
+On-disk shape::
+
+    plans/snapshots/<name>/
+        trip.yaml                 # TripMetadata + people + bases + budget + preferences
+        days/
+            2026-05-11.yaml        # one Day per file
+            ...
+        reservations/
+            flights.yaml           # list of Reservation
+            lodging.yaml
+            activities.yaml
+        places/
+            <place-id>.json        # cached Place metadata
+
+Days can also be written as Markdown with YAML front-matter for human edits;
+storage detects the suffix and parses appropriately. YAML stays the canonical
+write format.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import date as date_t
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from travel_planner.models import (
+    Base,
+    Budget,
+    Day,
+    Item,
+    Person,
+    Place,
+    Reservation,
+    Trip,
+    TripMetadata,
+)
+
+
+def _load_yaml(p: Path) -> Any:
+    return yaml.safe_load(p.read_text(encoding="utf-8")) if p.exists() else None
+
+
+def _dump_yaml(p: Path, data: Any) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(
+        yaml.safe_dump(data, sort_keys=False, allow_unicode=True, default_flow_style=False),
+        encoding="utf-8",
+    )
+
+
+def _load_json(p: Path) -> Any:
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+
+
+def _dump_json(p: Path, data: Any) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
+
+
+def load_trip(snapshot_dir: Path) -> Trip:
+    """Materialise a Trip aggregate from a snapshot directory."""
+    if not snapshot_dir.exists():
+        raise FileNotFoundError(f"snapshot dir not found: {snapshot_dir}")
+
+    trip_yaml = _load_yaml(snapshot_dir / "trip.yaml") or {}
+    metadata = TripMetadata(**trip_yaml.get("trip", {}))
+    people = [Person(**p) for p in trip_yaml.get("people", [])]
+    bases = [Base(**b) for b in trip_yaml.get("bases", [])]
+    budget = Budget(**trip_yaml.get("budget", {}))
+    preferences = trip_yaml.get("preferences", {})
+    notes = trip_yaml.get("notes", "")
+
+    days_dir = snapshot_dir / "days"
+    days: list[Day] = []
+    if days_dir.exists():
+        for day_path in sorted(days_dir.glob("*.yaml")):
+            payload = _load_yaml(day_path) or {}
+            days.append(_day_from_payload(payload))
+
+    reservations_dir = snapshot_dir / "reservations"
+    reservations: list[Reservation] = []
+    if reservations_dir.exists():
+        for rfile in sorted(reservations_dir.glob("*.yaml")):
+            payload = _load_yaml(rfile) or []
+            for entry in payload:
+                reservations.append(Reservation(**entry))
+
+    places_dir = snapshot_dir / "places"
+    places: dict[str, Place] = {}
+    if places_dir.exists():
+        for pf in sorted(places_dir.glob("*.json")):
+            payload = _load_json(pf) or {}
+            place = Place(**payload)
+            places[place.id] = place
+
+    return Trip(
+        metadata=metadata,
+        people=people,
+        bases=bases,
+        days=days,
+        reservations=reservations,
+        places=places,
+        budget=budget,
+        preferences=preferences,
+        notes=notes,
+    )
+
+
+def _day_from_payload(payload: dict[str, Any]) -> Day:
+    items = [Item(**i) for i in payload.get("items", [])]
+    return Day(
+        date=payload["date"],
+        title=payload.get("title"),
+        base=payload.get("base"),
+        timezone=payload.get("timezone", "Pacific/Honolulu"),
+        items=items,
+        notes=payload.get("notes", ""),
+    )
+
+
+def write_trip(trip: Trip, snapshot_dir: Path) -> None:
+    """Write a Trip aggregate back to disk in the canonical layout."""
+    snapshot_dir.mkdir(parents=True, exist_ok=True)
+
+    trip_yaml: dict[str, Any] = {
+        "trip": trip.metadata.model_dump(mode="json"),
+        "people": [p.model_dump(mode="json", exclude_none=True) for p in trip.people],
+        "bases": [b.model_dump(mode="json", exclude_none=True) for b in trip.bases],
+        "budget": trip.budget.model_dump(mode="json", exclude_none=True),
+    }
+    if trip.preferences:
+        trip_yaml["preferences"] = trip.preferences
+    if trip.notes:
+        trip_yaml["notes"] = trip.notes
+    _dump_yaml(snapshot_dir / "trip.yaml", trip_yaml)
+
+    for day in trip.days:
+        payload = {
+            "date": day.date.isoformat(),
+            "title": day.title,
+            "base": day.base,
+            "timezone": day.timezone,
+            "items": [i.model_dump(mode="json", exclude_none=True) for i in day.items],
+            "notes": day.notes,
+        }
+        _dump_yaml(snapshot_dir / "days" / f"{day.date.isoformat()}.yaml", payload)
+
+    by_type: dict[str, list[Reservation]] = {}
+    for res in trip.reservations:
+        by_type.setdefault(res.type.value, []).append(res)
+    for kind, items in by_type.items():
+        _dump_yaml(
+            snapshot_dir / "reservations" / f"{kind}s.yaml",
+            [i.model_dump(mode="json", exclude_none=True) for i in items],
+        )
+
+    for pid, place in trip.places.items():
+        _dump_json(
+            snapshot_dir / "places" / f"{pid}.json",
+            place.model_dump(exclude_none=True, mode="json"),
+        )
+
+
+def list_snapshots(plans_root: Path) -> list[str]:
+    snaps = plans_root / "snapshots"
+    if not snaps.exists():
+        return []
+    return sorted([p.name for p in snaps.iterdir() if p.is_dir()])
+
+
+def set_current_snapshot(plans_root: Path, name: str) -> None:
+    target = plans_root / "snapshots" / name
+    if not target.exists():
+        raise FileNotFoundError(f"snapshot {name} not found at {target}")
+    current_file = plans_root / "current.yaml"
+    current_file.parent.mkdir(parents=True, exist_ok=True)
+    _dump_yaml(
+        current_file,
+        {"snapshot": name, "switched_at": datetime.now().isoformat(timespec="seconds")},
+    )
+
+
+def current_snapshot_name(plans_root: Path) -> str | None:
+    cf = plans_root / "current.yaml"
+    if not cf.exists():
+        return None
+    data = _load_yaml(cf) or {}
+    return data.get("snapshot")
+
+
+__all__ = [
+    "load_trip",
+    "write_trip",
+    "list_snapshots",
+    "set_current_snapshot",
+    "current_snapshot_name",
+]
+
+
+# Re-export for type-only consumers
+date = date_t

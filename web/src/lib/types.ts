@@ -1,0 +1,170 @@
+/**
+ * TypeScript mirrors of the Python Pydantic models in travel_planner/models.py.
+ * Kept hand-rolled (no codegen) — small surface area, easy to audit.
+ */
+
+export type ItemType =
+  | 'activity'
+  | 'transit'
+  | 'meal'
+  | 'lodging_check'
+  | 'flight'
+  | 'free_time'
+  | 'note';
+
+export type BookingStatus =
+  | 'unbooked'
+  | 'reserved'
+  | 'confirmed'
+  | 'completed'
+  | 'cancelled';
+
+export type ReservationType =
+  | 'flight'
+  | 'lodging'
+  | 'activity'
+  | 'transit'
+  | 'rental_car'
+  | 'restaurant'
+  | 'other';
+
+export interface Person {
+  id: string;
+  name: string;
+  age?: number | null;
+  role: 'leader' | 'traveler';
+  preferences: Record<string, unknown>;
+}
+
+export interface Place {
+  id: string;
+  name: string;
+  address?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+  google_place_id?: string | null;
+  rating?: number | null;
+  user_ratings_total?: number | null;
+  price_level?: number | null;
+  photos: string[];
+  place_url?: string | null;
+  street_view_url?: string | null;
+  opening_hours: string[];
+  timezone?: string | null;
+  cached_at?: string | null;
+  notes: string;
+}
+
+export interface TimeWindow {
+  start?: string | null; // "HH:MM:SS"
+  end?: string | null;
+  duration_minutes?: number | null;
+}
+
+export interface Item {
+  id: string;
+  type: ItemType;
+  title: string;
+  notes: string;
+  place_id?: string | null;
+  time_window?: TimeWindow | null;
+  cost_estimate_per_person?: number | null;
+  cost_total?: number | null;
+  booking_url?: string | null;
+  booking_status: BookingStatus;
+  confirmation_code?: string | null;
+  tags: string[];
+}
+
+export interface Day {
+  date: string; // "YYYY-MM-DD"
+  title?: string | null;
+  base?: string | null;
+  timezone: string;
+  items: Item[];
+  notes: string;
+}
+
+export interface Reservation {
+  id: string;
+  type: ReservationType;
+  title: string;
+  confirmation_code?: string | null;
+  booking_url?: string | null;
+  cost_total?: number | null;
+  cost_per_person?: number | null;
+  related_day_dates: string[];
+  place_id?: string | null;
+  metadata: Record<string, unknown>;
+  notes: string;
+}
+
+export interface Base {
+  name: string;
+  nights: string[];
+  place_ref?: string | null;
+}
+
+export interface Budget {
+  total_ceiling_usd?: number | null;
+  buffer_pct: number;
+  by_category_caps: Record<string, number>;
+  currency: string;
+}
+
+export interface TripMetadata {
+  id: string;
+  title: string;
+  start_date: string;
+  end_date: string;
+  primary_destination: string;
+  timezone_default: string;
+  currency: string;
+}
+
+export interface Trip {
+  metadata: TripMetadata;
+  people: Person[];
+  bases: Base[];
+  days: Day[];
+  reservations: Reservation[];
+  places: Record<string, Place>;
+  budget: Budget;
+  preferences: Record<string, unknown>;
+  notes: string;
+}
+
+export interface Leg {
+  from_item_id: string;
+  to_item_id: string;
+  from_place_id?: string | null;
+  to_place_id?: string | null;
+  distance_meters?: number | null;
+  duration_seconds?: number | null;
+  mode: 'driving' | 'walking' | 'transit' | 'bicycling';
+  polyline?: string | null;
+}
+
+export interface GapWarning {
+  day_date: string;
+  after_item_id?: string | null;
+  before_item_id?: string | null;
+  gap_seconds: number;
+  severity: 'info' | 'warn' | 'error';
+  message: string;
+}
+
+export interface TripBundle {
+  trip: Trip;
+  legs: Record<string, Leg[]>; // keyed by day date
+  gaps: GapWarning[];
+}
+
+export interface SnapshotsResponse {
+  snapshots: string[];
+  active: string | null;
+}
+
+export interface MapsKeyResponse {
+  key: string;
+}
