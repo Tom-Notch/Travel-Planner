@@ -94,6 +94,12 @@ repos:
         exclude: ^web/(node_modules|dist|\.astro)/
 
   # ── Typo checker (catch misspellings in identifiers + comments) ─────
+  # NOTE: pre-commit autoupdate keeps trying to set this to `rev: v1`,
+  # which is *not* the latest — it's a stale legacy tag pointing at v1.0.0
+  # (commit c96c46f, ~years old). The actual latest release is v1.45.2
+  # (commit 5c4feb7). Pre-commit's autoupdate picks the shortest matching
+  # tag, so it lexically prefers `v1` over `v1.45.2`. **Do not accept the
+  # `v1.45.2 -> v1` "update".** Manually pin to a specific patch version.
   - repo: https://github.com/crate-ci/typos
     rev: v1.45.2
     hooks:
