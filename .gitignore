@@ -578,6 +578,10 @@ web/.astro/
 web/public/data/
 web/public/street_view/
 
+# Playwright artifacts (regenerated each test run)
+web/test-results/
+web/playwright-report/
+
 # Override the Python-section `lib/` rule so frontend src/lib survives.
 !web/src/lib/
 !web/src/lib/**
