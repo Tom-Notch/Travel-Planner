@@ -2,7 +2,9 @@
  * Decode a Google encoded polyline into [{lat, lng}] points.
  * Algorithm per: https://developers.google.com/maps/documentation/utilities/polylinealgorithm
  */
-export function decodePolyline(encoded: string): { lat: number; lng: number }[] {
+export function decodePolyline(
+  encoded: string,
+): { lat: number; lng: number }[] {
   const points: { lat: number; lng: number }[] = [];
   let index = 0;
   const len = encoded.length;

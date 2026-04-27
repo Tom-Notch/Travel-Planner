@@ -4,49 +4,49 @@
  */
 
 export type ItemType =
-  | 'activity'
-  | 'transit'
-  | 'meal'
-  | 'lodging_check'
-  | 'flight'
-  | 'free_time'
-  | 'note';
+  | "activity"
+  | "transit"
+  | "meal"
+  | "lodging_check"
+  | "flight"
+  | "free_time"
+  | "note";
 
 export type TransitMode =
-  | 'driving'
-  | 'walking'
-  | 'uber'
-  | 'taxi'
-  | 'bus'
-  | 'subway'
-  | 'train'
-  | 'ferry'
-  | 'flight'
-  | 'shuttle';
+  | "driving"
+  | "walking"
+  | "uber"
+  | "taxi"
+  | "bus"
+  | "subway"
+  | "train"
+  | "ferry"
+  | "flight"
+  | "shuttle";
 
-export type DayPacing = 'chill' | 'balanced' | 'packed';
+export type DayPacing = "chill" | "balanced" | "packed";
 
 export type BookingStatus =
-  | 'unbooked'
-  | 'reserved'
-  | 'confirmed'
-  | 'completed'
-  | 'cancelled';
+  | "unbooked"
+  | "reserved"
+  | "confirmed"
+  | "completed"
+  | "cancelled";
 
 export type ReservationType =
-  | 'flight'
-  | 'lodging'
-  | 'activity'
-  | 'transit'
-  | 'rental_car'
-  | 'restaurant'
-  | 'other';
+  | "flight"
+  | "lodging"
+  | "activity"
+  | "transit"
+  | "rental_car"
+  | "restaurant"
+  | "other";
 
 export interface Person {
   id: string;
   name: string;
   age?: number | null;
-  role: 'leader' | 'traveler';
+  role: "leader" | "traveler";
   preferences: Record<string, unknown>;
 }
 
@@ -167,7 +167,7 @@ export interface Leg {
   to_place_id?: string | null;
   distance_meters?: number | null;
   duration_seconds?: number | null;
-  mode: 'driving' | 'walking' | 'transit' | 'bicycling';
+  mode: "driving" | "walking" | "transit" | "bicycling";
   polyline?: string | null;
 }
 
@@ -176,7 +176,7 @@ export interface GapWarning {
   after_item_id?: string | null;
   before_item_id?: string | null;
   gap_seconds: number;
-  severity: 'info' | 'warn' | 'error';
+  severity: "info" | "warn" | "error";
   message: string;
 }
 

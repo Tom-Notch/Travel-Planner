@@ -10,8 +10,12 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import httpx
+
+if TYPE_CHECKING:
+    from travel_planner.models import Trip
 
 
 @dataclass(frozen=True)
@@ -19,7 +23,7 @@ class DirectionsResult:
     distance_meters: int
     duration_seconds: int
     polyline: str  # encoded polyline
-    raw: dict
+    raw: dict[str, object]
 
 
 CACHE_ROOT = Path("plans/cache/directions")
@@ -97,7 +101,7 @@ class DirectionsClient:
 
 
 def enrich_transit_items(
-    trip,  # type: ignore[no-untyped-def]
+    trip: Trip,
     api_key: str | None,
 ) -> int:
     """Walk every transit/flight Item that has from_place_id + to_place_id and
@@ -149,6 +153,8 @@ def enrich_transit_items(
                     if item.mode in (TransitMode.BUS, TransitMode.SUBWAY, TransitMode.TRAIN)
                     else "driving"
                 )
+                if from_p.lat is None or from_p.lng is None or to_p.lat is None or to_p.lng is None:
+                    continue
                 result = client.get(
                     item.from_place_id,
                     item.to_place_id,

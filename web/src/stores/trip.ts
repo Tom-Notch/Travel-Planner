@@ -1,7 +1,7 @@
-import { create } from 'zustand';
+import { create } from "zustand";
 
-import { api } from '@/lib/api';
-import type { TripBundle } from '@/lib/types';
+import { api } from "@/lib/api";
+import type { TripBundle } from "@/lib/types";
 
 interface TripState {
   bundle: TripBundle | null;

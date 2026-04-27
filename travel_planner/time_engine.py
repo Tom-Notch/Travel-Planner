@@ -58,15 +58,24 @@ def compute_legs_for_day(
     # Only include activity items (not transits) when computing legs — transit
     # items are themselves the legs, so chaining them again would double-count.
     activity_items = [i for i in day.items if i.type not in (ItemType.TRANSIT, ItemType.FLIGHT)]
-    geocoded = [
-        (i, places.get(i.place_id)) for i in activity_items if i.place_id
-    ]
-    geocoded = [(i, p) for (i, p) in geocoded if p and p.lat is not None and p.lng is not None]
+    geocoded: list[tuple[Item, Place]] = []
+    for i in activity_items:
+        if not i.place_id:
+            continue
+        p = places.get(i.place_id)
+        if p is None or p.lat is None or p.lng is None:
+            continue
+        geocoded.append((i, p))
 
     for (a_item, a_place), (b_item, b_place) in zip(geocoded, geocoded[1:], strict=False):
+        # lat/lng narrowed above; assert for mypy.
+        assert a_place.lat is not None
+        assert a_place.lng is not None
+        assert b_place.lat is not None
+        assert b_place.lng is not None
         seconds, meters = provider.driving_seconds_meters(
-            (a_place.lat, a_place.lng),  # type: ignore[arg-type]
-            (b_place.lat, b_place.lng),  # type: ignore[arg-type]
+            (a_place.lat, a_place.lng),
+            (b_place.lat, b_place.lng),
         )
         legs.append(
             Leg(
@@ -85,8 +94,15 @@ def compute_legs_for_day(
 def compute_gaps_for_day(day: Day) -> list[GapWarning]:
     """Find gaps > 60min and overlaps between TimeWindow-bearing items."""
     out: list[GapWarning] = []
-    timed = [i for i in day.items if i.time_window and i.time_window.start]
-    timed.sort(key=lambda i: i.time_window.start)  # type: ignore[union-attr,arg-type]
+    timed = [i for i in day.items if i.time_window is not None and i.time_window.start is not None]
+
+    def _start_key(it: Item) -> time:
+        # Narrowed by the filter above; assert for mypy.
+        assert it.time_window is not None
+        assert it.time_window.start is not None
+        return it.time_window.start
+
+    timed.sort(key=_start_key)
 
     for prev, nxt in zip(timed, timed[1:], strict=False):
         prev_end = _end_of(prev) or _start_of(prev)
@@ -141,9 +157,9 @@ def _end_of(item: Item) -> time | None:
     if item.time_window.end:
         return item.time_window.end
     if item.time_window.start and item.time_window.duration_minutes:
-        dt = datetime.combine(
-            datetime.today().date(), item.time_window.start
-        ) + timedelta(minutes=item.time_window.duration_minutes)
+        dt = datetime.combine(datetime.today().date(), item.time_window.start) + timedelta(
+            minutes=item.time_window.duration_minutes
+        )
         return dt.time()
     return None
 

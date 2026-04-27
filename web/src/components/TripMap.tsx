@@ -1,10 +1,15 @@
-import { GoogleMap, MarkerF, PolylineF, useJsApiLoader } from '@react-google-maps/api';
-import { useEffect, useMemo, useState } from 'react';
+import {
+  GoogleMap,
+  MarkerF,
+  PolylineF,
+  useJsApiLoader,
+} from "@react-google-maps/api";
+import { useEffect, useMemo, useState } from "react";
 
-import { decodePolyline, tuplesToPoints } from '@/lib/polyline';
-import type { Day, Place, Trip } from '@/lib/types';
-import { colorForDay } from '@/lib/utils';
-import { useUIStore } from '@/stores/ui';
+import { decodePolyline, tuplesToPoints } from "@/lib/polyline";
+import type { Day, Place, Trip } from "@/lib/types";
+import { colorForDay } from "@/lib/utils";
+import { useUIStore } from "@/stores/ui";
 
 interface Props {
   trip: Trip;
@@ -12,7 +17,7 @@ interface Props {
 }
 
 const DEFAULT_CENTER = { lat: 21.3099, lng: -157.8581 };
-const MAP_CONTAINER_STYLE = { width: '100%', height: '100%' };
+const MAP_CONTAINER_STYLE = { width: "100%", height: "100%" };
 
 interface RenderedSegment {
   itemId: string;
@@ -31,9 +36,10 @@ interface RenderedMarker {
 export function TripMap({ trip, apiKey }: Props) {
   const { isLoaded } = useJsApiLoader({
     googleMapsApiKey: apiKey,
-    id: 'travel-planner-google-map',
+    id: "travel-planner-google-map",
   });
-  const { expandedDayDate, hoveredItemId, selectedItemId, setSelectedItem } = useUIStore();
+  const { expandedDayDate, hoveredItemId, selectedItemId, setSelectedItem } =
+    useUIStore();
   const [map, setMap] = useState<google.maps.Map | null>(null);
 
   const placesById = trip.places;
@@ -52,7 +58,7 @@ export function TripMap({ trip, apiKey }: Props) {
       const color = colorForDay(dayIndex);
 
       for (const item of day.items) {
-        if (item.type === 'transit' || item.type === 'flight') {
+        if (item.type === "transit" || item.type === "flight") {
           let path: { lat: number; lng: number }[] = [];
           if (item.polyline) {
             path = decodePolyline(item.polyline);
@@ -61,7 +67,12 @@ export function TripMap({ trip, apiKey }: Props) {
           } else if (item.from_place_id && item.to_place_id) {
             const f = placesById[item.from_place_id];
             const t = placesById[item.to_place_id];
-            if (f?.lat != null && f?.lng != null && t?.lat != null && t?.lng != null) {
+            if (
+              f?.lat != null &&
+              f?.lng != null &&
+              t?.lat != null &&
+              t?.lng != null
+            ) {
               path = [
                 { lat: f.lat, lng: f.lng },
                 { lat: t.lat, lng: t.lng },
@@ -73,9 +84,9 @@ export function TripMap({ trip, apiKey }: Props) {
               itemId: item.id,
               color,
               path,
-              isFlight: item.type === 'flight',
+              isFlight: item.type === "flight",
             });
-            if (item.type === 'flight') anyFlight = true;
+            if (item.type === "flight") anyFlight = true;
           }
           continue;
         }
@@ -140,7 +151,7 @@ export function TripMap({ trip, apiKey }: Props) {
         mapTypeControl: false,
         streetViewControl: true,
         fullscreenControl: false,
-        gestureHandling: 'greedy',
+        gestureHandling: "greedy",
       }}
     >
       {markers.map((m, i) => (
@@ -153,7 +164,7 @@ export function TripMap({ trip, apiKey }: Props) {
             scale: m.selected ? 11 : 8,
             fillColor: m.color,
             fillOpacity: 0.9,
-            strokeColor: '#ffffff',
+            strokeColor: "#ffffff",
             strokeWeight: 2,
           }}
           onClick={() => setSelectedItem(m.itemId)}
@@ -171,9 +182,9 @@ export function TripMap({ trip, apiKey }: Props) {
             icons: s.isFlight
               ? [
                   {
-                    icon: { path: 'M 0,-1 0,1', strokeOpacity: 1, scale: 4 },
-                    offset: '0',
-                    repeat: '20px',
+                    icon: { path: "M 0,-1 0,1", strokeOpacity: 1, scale: 4 },
+                    offset: "0",
+                    repeat: "20px",
                   },
                 ]
               : undefined,

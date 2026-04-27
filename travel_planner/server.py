@@ -101,7 +101,7 @@ def get_trip() -> JSONResponse:
 
 
 @app.get("/api/days")
-def list_days() -> list[dict]:
+def list_days() -> list[dict[str, object]]:
     trip = _load_active()
     return [
         {
@@ -115,7 +115,7 @@ def list_days() -> list[dict]:
 
 
 @app.get("/api/days/{day_date}")
-def get_day(day_date: str) -> dict:
+def get_day(day_date: str) -> dict[str, object]:
     trip = _load_active()
     try:
         target = date_t.fromisoformat(day_date)
@@ -130,7 +130,9 @@ def get_day(day_date: str) -> dict:
     provider = HaversineFallback()
     return {
         "day": day.model_dump(mode="json"),
-        "legs": [leg.model_dump(mode="json") for leg in compute_legs_for_day(day, trip.places, provider)],
+        "legs": [
+            leg.model_dump(mode="json") for leg in compute_legs_for_day(day, trip.places, provider)
+        ],
         "gaps": [g.model_dump(mode="json") for g in compute_gaps_for_day(day)],
         "places": {
             i.place_id: trip.places[i.place_id].model_dump(mode="json")
@@ -141,7 +143,7 @@ def get_day(day_date: str) -> dict:
 
 
 @app.get("/api/places/{place_id}")
-def get_place(place_id: str) -> dict:
+def get_place(place_id: str) -> dict[str, object]:
     trip = _load_active()
     place = trip.place_for(place_id)
     if not place:
@@ -150,7 +152,7 @@ def get_place(place_id: str) -> dict:
 
 
 @app.get("/api/budget")
-def get_budget() -> dict:
+def get_budget() -> dict[str, object]:
     trip = _load_active()
     by_category: dict[str, float] = {}
     for r in trip.reservations:
@@ -175,7 +177,7 @@ def get_budget() -> dict:
 
 
 @app.get("/api/snapshots")
-def get_snapshots() -> dict:
+def get_snapshots() -> dict[str, object]:
     return {
         "snapshots": list_snapshots(PLANS_ROOT),
         "active": current_snapshot_name(PLANS_ROOT),
@@ -183,7 +185,7 @@ def get_snapshots() -> dict:
 
 
 @app.post("/api/snapshots/load/{name}")
-def post_snapshots_load(name: str) -> dict:
+def post_snapshots_load(name: str) -> dict[str, str]:
     if not (SNAPSHOTS_DIR / name).exists():
         raise HTTPException(status_code=404, detail=f"snapshot {name} not found")
     set_current_snapshot(PLANS_ROOT, name)

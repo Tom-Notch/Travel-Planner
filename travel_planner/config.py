@@ -62,8 +62,8 @@ def active_snapshot_dir() -> Path:
 
     if CURRENT_FILE.exists():
         data = yaml.safe_load(CURRENT_FILE.read_text())
-        snap = (data or {}).get("snapshot")
-        if snap:
+        snap = (data or {}).get("snapshot") if isinstance(data, dict) else None
+        if isinstance(snap, str) and snap:
             d = SNAPSHOTS_DIR / snap
             if d.exists():
                 return d

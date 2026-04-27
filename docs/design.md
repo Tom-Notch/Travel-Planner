@@ -77,15 +77,15 @@ stays local.
 
 ## Design choices we deliberately picked
 
-| Choice | What we picked | Why |
-|---|---|---|
-| Source of truth | YAML+JSON on disk | Versionable, human-editable, agent-editable |
-| Hierarchy | Trip → Day → Item | Matches Wanderlog mental model |
-| Time engine | Pure-Python, haversine fallback, Distance Matrix swap | Unit-testable in isolation; degrades gracefully |
-| Map | Google Maps JS SDK | Parity with Wanderlog; Street View; user already has key |
-| Snapshots | Per-named directory under `plans/snapshots/` | Cheap branching; one-line CLI to switch / diff |
-| Multi-trip | One repo per trip (clone the codebase) | Keeps gitignored cache simple |
-| UI state | Zustand for client, no server-side React | Local app — server is dumb JSON pipe |
+| Choice          | What we picked                                        | Why                                                      |
+| --------------- | ----------------------------------------------------- | -------------------------------------------------------- |
+| Source of truth | YAML+JSON on disk                                     | Versionable, human-editable, agent-editable              |
+| Hierarchy       | Trip → Day → Item                                     | Matches Wanderlog mental model                           |
+| Time engine     | Pure-Python, haversine fallback, Distance Matrix swap | Unit-testable in isolation; degrades gracefully          |
+| Map             | Google Maps JS SDK                                    | Parity with Wanderlog; Street View; user already has key |
+| Snapshots       | Per-named directory under `plans/snapshots/`          | Cheap branching; one-line CLI to switch / diff           |
+| Multi-trip      | One repo per trip (clone the codebase)                | Keeps gitignored cache simple                            |
+| UI state        | Zustand for client, no server-side React              | Local app — server is dumb JSON pipe                     |
 
 ## Things deliberately out of scope (v1)
 

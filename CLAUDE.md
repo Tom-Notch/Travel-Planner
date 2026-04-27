@@ -19,9 +19,9 @@ state and (if it exists) just points back here.
 Activate the `.claude/skills/travel-planner` skill. It walks them through:
 
 1. `cp .env.example .env` if needed; ask which keys they have.
-2. If `plans/active/trip.yaml` doesn't exist → 5-question setup, OR offer
+1. If `plans/active/trip.yaml` doesn't exist → 5-question setup, OR offer
    `travel-planner snapshot load sample-plan-A` if any snapshot exists.
-3. If active trip exists → start the server and open the UI.
+1. If active trip exists → start the server and open the UI.
 
 ## Python environment
 
@@ -73,12 +73,13 @@ When the user says *"plan my trip"* / *"add Hanauma Bay to day 2"* / *"what's th
    `GOOGLE_MAPS_API_KEY` is the most-impactful single key (unlocks places,
    directions, distance matrix, weather, Street View).
 
-2. If no snapshot exists yet (`plans/snapshots/` is empty):
+1. If no snapshot exists yet (`plans/snapshots/` is empty):
+
    - Offer to migrate from a sibling archived-trip repo if it exists.
    - Otherwise run `travel-planner init` and ask the 5 questions: title,
      start_date, end_date, primary_destination, headcount.
 
-3. If a snapshot exists but no `plans/current.yaml`: prompt user to pick one
+1. If a snapshot exists but no `plans/current.yaml`: prompt user to pick one
    via `travel-planner snapshot load <name>`.
 
 ### Run phase
@@ -87,7 +88,7 @@ When the user says *"plan my trip"* / *"add Hanauma Bay to day 2"* / *"what's th
    the UI is at `http://127.0.0.1:8787` (with proxy from Astro at `:4321`
    in dev).
 
-5. For static export: `travel-planner build --open` produces a single
+1. For static export: `travel-planner build --open` produces a single
    `plans/output/` folder you can email or take offline.
 
 ### Edit phase (the killer feature)
@@ -99,16 +100,15 @@ When the user asks to add/move/remove items:
    get coords. Cache the Place under
    `plans/snapshots/<active>/places/<slug>.json`.
 
-2. **Write structured YAML.** Items live in
+1. **Write structured YAML.** Items live in
    `plans/snapshots/<active>/days/<YYYY-MM-DD>.yaml`. Each Item has:
-   `id, type, title, place_id, time_window, cost_estimate_per_person,
-   booking_url, tags`.
+   `id, type, title, place_id, time_window, cost_estimate_per_person, booking_url, tags`.
 
-3. **Don't recompute legs by hand.** The time engine
+1. **Don't recompute legs by hand.** The time engine
    (`travel_planner/time_engine.py`) handles distance + gap detection.
    Just save and refresh the UI.
 
-4. **Surface conflicts.** After every write, run `travel_planner.time_engine`
+1. **Surface conflicts.** After every write, run `travel_planner.time_engine`
    on the affected day and tell the user about overlaps or sub-30min
    transit-not-feasible windows.
 

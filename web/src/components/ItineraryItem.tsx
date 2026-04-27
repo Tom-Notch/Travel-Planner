@@ -1,6 +1,6 @@
-import type { Item, Place } from '@/lib/types';
-import { cn, formatCurrency, formatDuration, formatTime } from '@/lib/utils';
-import { useUIStore } from '@/stores/ui';
+import type { Item, Place } from "@/lib/types";
+import { cn, formatCurrency, formatDuration, formatTime } from "@/lib/utils";
+import { useUIStore } from "@/stores/ui";
 
 interface Props {
   item: Item;
@@ -11,33 +11,40 @@ interface Props {
 }
 
 const TYPE_EMOJI: Record<string, string> = {
-  flight: '✈️',
-  meal: '🍽️',
-  lodging_check: '🏨',
-  activity: '◇',
-  free_time: '⏸',
-  note: '📝',
+  flight: "✈️",
+  meal: "🍽️",
+  lodging_check: "🏨",
+  activity: "◇",
+  free_time: "⏸",
+  note: "📝",
 };
 
 const MODE_EMOJI: Record<string, string> = {
-  driving: '🚗',
-  walking: '🚶',
-  uber: '🚙',
-  taxi: '🚕',
-  bus: '🚌',
-  subway: '🚇',
-  train: '🚆',
-  ferry: '⛴️',
-  flight: '✈️',
-  shuttle: '🚐',
+  driving: "🚗",
+  walking: "🚶",
+  uber: "🚙",
+  taxi: "🚕",
+  bus: "🚌",
+  subway: "🚇",
+  train: "🚆",
+  ferry: "⛴️",
+  flight: "✈️",
+  shuttle: "🚐",
 };
 
-export function ItineraryItem({ item, place, index, fromPlace, toPlace }: Props) {
-  const { hoveredItemId, selectedItemId, setHoveredItem, setSelectedItem } = useUIStore();
+export function ItineraryItem({
+  item,
+  place,
+  index,
+  fromPlace,
+  toPlace,
+}: Props) {
+  const { hoveredItemId, selectedItemId, setHoveredItem, setSelectedItem } =
+    useUIStore();
   const isHover = hoveredItemId === item.id;
   const isSelected = selectedItemId === item.id;
 
-  const isTransit = item.type === 'transit' || item.type === 'flight';
+  const isTransit = item.type === "transit" || item.type === "flight";
 
   if (isTransit) {
     return (
@@ -62,8 +69,8 @@ export function ItineraryItem({ item, place, index, fromPlace, toPlace }: Props)
       ? formatCurrency(item.cost_total)
       : item.cost_estimate_per_person != null
         ? `${formatCurrency(item.cost_estimate_per_person)}/pp`
-        : '';
-  const emoji = TYPE_EMOJI[item.type] ?? '◇';
+        : "";
+  const emoji = TYPE_EMOJI[item.type] ?? "◇";
 
   return (
     <div
@@ -71,16 +78,18 @@ export function ItineraryItem({ item, place, index, fromPlace, toPlace }: Props)
       onMouseLeave={() => setHoveredItem(null)}
       onClick={() => setSelectedItem(isSelected ? null : item.id)}
       className={cn(
-        'group flex items-start gap-3 rounded-md p-2 transition-colors cursor-pointer',
-        isHover && 'bg-zinc-100 dark:bg-zinc-800',
-        isSelected && 'ring-1 ring-blue-500 bg-blue-50 dark:bg-blue-950',
+        "group flex items-start gap-3 rounded-md p-2 transition-colors cursor-pointer",
+        isHover && "bg-zinc-100 dark:bg-zinc-800",
+        isSelected && "ring-1 ring-blue-500 bg-blue-50 dark:bg-blue-950",
       )}
       style={{ animationDelay: `${index * 30}ms` }}
     >
       <div className="mt-0.5 w-12 shrink-0 text-xs text-zinc-500 tabular-nums">
         {start ? (
           <>
-            <div className="font-medium text-zinc-700 dark:text-zinc-200">{start}</div>
+            <div className="font-medium text-zinc-700 dark:text-zinc-200">
+              {start}
+            </div>
             {end && <div className="text-zinc-400">{end}</div>}
           </>
         ) : (
@@ -98,26 +107,34 @@ export function ItineraryItem({ item, place, index, fromPlace, toPlace }: Props)
           <div className="text-xs text-zinc-500 truncate">
             {place.name}
             {place.rating != null && (
-              <span className="ml-2 text-amber-600">★ {place.rating.toFixed(1)}</span>
+              <span className="ml-2 text-amber-600">
+                ★ {place.rating.toFixed(1)}
+              </span>
             )}
           </div>
         )}
-        {item.notes && <p className="text-xs text-zinc-500 mt-1 line-clamp-2">{item.notes}</p>}
+        {item.notes && (
+          <p className="text-xs text-zinc-500 mt-1 line-clamp-2">
+            {item.notes}
+          </p>
+        )}
         <div className="flex items-center gap-2 mt-1 flex-wrap">
           {cost && (
-            <span className="text-xs text-zinc-600 dark:text-zinc-300 font-medium">{cost}</span>
+            <span className="text-xs text-zinc-600 dark:text-zinc-300 font-medium">
+              {cost}
+            </span>
           )}
-          {item.tags.includes('must-book') && (
+          {item.tags.includes("must-book") && (
             <span className="text-xs px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200">
               must-book
             </span>
           )}
-          {item.tags.includes('anchor') && (
+          {item.tags.includes("anchor") && (
             <span className="text-xs px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
               anchor
             </span>
           )}
-          {item.tags.includes('splurge') && (
+          {item.tags.includes("splurge") && (
             <span className="text-xs px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200">
               splurge
             </span>
@@ -161,32 +178,43 @@ function TransitItemRow({
   index,
 }: TransitItemRowProps) {
   const start = formatTime(item.time_window?.start ?? null);
-  const isFlight = item.type === 'flight';
-  const emoji = MODE_EMOJI[item.mode ?? (isFlight ? 'flight' : 'driving')] ?? '🚗';
+  const isFlight = item.type === "flight";
+  const emoji =
+    MODE_EMOJI[item.mode ?? (isFlight ? "flight" : "driving")] ?? "🚗";
 
   if (isFlight) {
-    const depTz = item.dep_timezone?.split('/').pop() ?? from?.timezone?.split('/').pop() ?? '';
-    const arrTz = item.arr_timezone?.split('/').pop() ?? to?.timezone?.split('/').pop() ?? '';
+    const depTz =
+      item.dep_timezone?.split("/").pop() ??
+      from?.timezone?.split("/").pop() ??
+      "";
+    const arrTz =
+      item.arr_timezone?.split("/").pop() ??
+      to?.timezone?.split("/").pop() ??
+      "";
     const dep = formatTime(item.time_window?.start ?? null);
     const arr = formatTime(item.time_window?.end ?? null);
-    const via = item.tags.filter((t) => t.startsWith('via:')).map((t) => t.split(':')[1]);
-    const fromIata = (from?.id ?? '').replace('-airport', '').toUpperCase();
-    const toIata = (to?.id ?? '').replace('-airport', '').toUpperCase();
-    const route = [fromIata, ...via, toIata].filter(Boolean).join(' → ');
+    const via = item.tags
+      .filter((t) => t.startsWith("via:"))
+      .map((t) => t.split(":")[1]);
+    const fromIata = (from?.id ?? "").replace("-airport", "").toUpperCase();
+    const toIata = (to?.id ?? "").replace("-airport", "").toUpperCase();
+    const route = [fromIata, ...via, toIata].filter(Boolean).join(" → ");
     return (
       <div
         onMouseEnter={() => onHover(true)}
         onMouseLeave={() => onHover(false)}
         onClick={onClick}
         className={cn(
-          'flex items-start gap-3 rounded-md p-2 cursor-pointer border border-dashed transition-colors',
-          'border-sky-300 dark:border-sky-700 bg-sky-50/50 dark:bg-sky-950/30',
-          isHover && 'bg-sky-100/60 dark:bg-sky-900/40',
-          isSelected && 'ring-1 ring-sky-500',
+          "flex items-start gap-3 rounded-md p-2 cursor-pointer border border-dashed transition-colors",
+          "border-sky-300 dark:border-sky-700 bg-sky-50/50 dark:bg-sky-950/30",
+          isHover && "bg-sky-100/60 dark:bg-sky-900/40",
+          isSelected && "ring-1 ring-sky-500",
         )}
         style={{ animationDelay: `${index * 30}ms` }}
       >
-        <div className="mt-0.5 w-12 shrink-0 text-xs text-zinc-500 tabular-nums">{dep}</div>
+        <div className="mt-0.5 w-12 shrink-0 text-xs text-zinc-500 tabular-nums">
+          {dep}
+        </div>
         <div className="flex-1 min-w-0">
           <div className="flex items-baseline gap-2">
             <span className="text-base">{emoji}</span>
@@ -198,19 +226,23 @@ function TransitItemRow({
             {item.carrier} · {formatDuration(item.duration_seconds ?? null)}
             {arr && (
               <>
-                {' '}
-                · <span className="text-zinc-500">Depart</span>{' '}
+                {" "}
+                · <span className="text-zinc-500">Depart</span>{" "}
                 <span className="font-medium">
                   {dep} {depTz}
-                </span>{' '}
-                <span className="text-zinc-500">→ Arrive</span>{' '}
+                </span>{" "}
+                <span className="text-zinc-500">→ Arrive</span>{" "}
                 <span className="font-medium">
                   {arr} {arrTz}
                 </span>
               </>
             )}
           </div>
-          {item.notes && <p className="text-xs text-zinc-500 mt-1 line-clamp-2">{item.notes}</p>}
+          {item.notes && (
+            <p className="text-xs text-zinc-500 mt-1 line-clamp-2">
+              {item.notes}
+            </p>
+          )}
           {item.cost_total != null && (
             <span className="text-xs text-zinc-600 dark:text-zinc-300 font-medium mt-1 inline-block">
               {formatCurrency(item.cost_total)}
@@ -227,25 +259,27 @@ function TransitItemRow({
       onMouseLeave={() => onHover(false)}
       onClick={onClick}
       className={cn(
-        'flex items-center gap-3 px-2 py-1 ml-12 text-xs text-zinc-600 dark:text-zinc-400 cursor-pointer',
-        'border-l border-dashed border-zinc-300 dark:border-zinc-700',
-        isHover && 'text-zinc-900 dark:text-zinc-100',
-        isSelected && 'text-blue-600 dark:text-blue-400',
+        "flex items-center gap-3 px-2 py-1 ml-12 text-xs text-zinc-600 dark:text-zinc-400 cursor-pointer",
+        "border-l border-dashed border-zinc-300 dark:border-zinc-700",
+        isHover && "text-zinc-900 dark:text-zinc-100",
+        isSelected && "text-blue-600 dark:text-blue-400",
       )}
       style={{ animationDelay: `${index * 30}ms` }}
     >
       <span className="text-sm">{emoji}</span>
       <span className="flex-1 truncate">
         <span className="text-zinc-500">{start && `${start} · `}</span>
-        {item.mode === 'walking'
-          ? 'Walk'
-          : item.mode === 'driving'
-            ? 'Drive'
-            : (item.mode ?? 'Transit')}{' '}
-        {from?.name?.split(' (')[0]} → {to?.name?.split(' (')[0]}
+        {item.mode === "walking"
+          ? "Walk"
+          : item.mode === "driving"
+            ? "Drive"
+            : (item.mode ?? "Transit")}{" "}
+        {from?.name?.split(" (")[0]} → {to?.name?.split(" (")[0]}
       </span>
       {item.duration_seconds != null && (
-        <span className="font-medium tabular-nums">{formatDuration(item.duration_seconds)}</span>
+        <span className="font-medium tabular-nums">
+          {formatDuration(item.duration_seconds)}
+        </span>
       )}
     </div>
   );

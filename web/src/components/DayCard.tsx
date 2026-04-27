@@ -1,9 +1,9 @@
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence } from "framer-motion";
 
-import { ItineraryItem } from './ItineraryItem';
-import type { Day, Place } from '@/lib/types';
-import { cn, colorForDay, formatDate } from '@/lib/utils';
-import { useUIStore } from '@/stores/ui';
+import { ItineraryItem } from "./ItineraryItem";
+import type { Day, Place } from "@/lib/types";
+import { cn, colorForDay, formatDate } from "@/lib/utils";
+import { useUIStore } from "@/stores/ui";
 
 interface Props {
   day: Day;
@@ -20,8 +20,8 @@ export function DayCard({ day, index, places }: Props) {
   return (
     <div
       className={cn(
-        'border-l-4 bg-white dark:bg-zinc-900 rounded-r-md shadow-sm',
-        isExpanded && 'shadow-md'
+        "border-l-4 bg-white dark:bg-zinc-900 rounded-r-md shadow-sm",
+        isExpanded && "shadow-md",
       )}
       style={{ borderLeftColor: color }}
     >
@@ -31,7 +31,9 @@ export function DayCard({ day, index, places }: Props) {
       >
         <div className="flex items-baseline gap-3 min-w-0">
           <div className="shrink-0">
-            <div className="text-xs text-zinc-500 uppercase tracking-wide">{weekday}</div>
+            <div className="text-xs text-zinc-500 uppercase tracking-wide">
+              {weekday}
+            </div>
             <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
               {monthDay}
             </div>
@@ -43,19 +45,21 @@ export function DayCard({ day, index, places }: Props) {
               </div>
             )}
             <div className="text-xs text-zinc-500">
-              {day.items.length} item{day.items.length === 1 ? '' : 's'}
-              {day.base && <span className="ml-1.5 text-zinc-400">• {day.base}</span>}
+              {day.items.length} item{day.items.length === 1 ? "" : "s"}
+              {day.base && (
+                <span className="ml-1.5 text-zinc-400">• {day.base}</span>
+              )}
             </div>
           </div>
         </div>
-        <div className="text-zinc-400 text-xs">{isExpanded ? '▾' : '▸'}</div>
+        <div className="text-zinc-400 text-xs">{isExpanded ? "▾" : "▸"}</div>
       </button>
 
       <AnimatePresence initial={false}>
         {isExpanded && (
           <motion.div
             initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
+            animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
             transition={{ duration: 0.18 }}
             className="overflow-hidden"
@@ -76,8 +80,14 @@ export function DayCard({ day, index, places }: Props) {
                     <ItineraryItem
                       item={item}
                       place={item.place_id ? places[item.place_id] : undefined}
-                      fromPlace={item.from_place_id ? places[item.from_place_id] : undefined}
-                      toPlace={item.to_place_id ? places[item.to_place_id] : undefined}
+                      fromPlace={
+                        item.from_place_id
+                          ? places[item.from_place_id]
+                          : undefined
+                      }
+                      toPlace={
+                        item.to_place_id ? places[item.to_place_id] : undefined
+                      }
                       index={i}
                     />
                   </motion.div>

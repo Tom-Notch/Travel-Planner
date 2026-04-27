@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import shutil
 import subprocess
-from pathlib import Path
 
 import typer
 from dotenv import load_dotenv
@@ -126,9 +125,9 @@ def build(
     if open_browser:
         index = OUTPUT_DIR / "index.html"
         if shutil.which("open"):
-            subprocess.run(["open", str(index)], check=False)
+            subprocess.run(["open", str(index)], check=False)  # noqa: S603, S607
         elif shutil.which("xdg-open"):
-            subprocess.run(["xdg-open", str(index)], check=False)
+            subprocess.run(["xdg-open", str(index)], check=False)  # noqa: S603, S607
 
 
 @app.command()
@@ -146,7 +145,9 @@ def serve(
     import uvicorn
 
     if open_browser and shutil.which("open"):
-        subprocess.Popen(["open", f"http://{s.TRAVEL_PLANNER_HOST}:{s.TRAVEL_PLANNER_PORT}"])
+        subprocess.Popen(  # noqa: S603
+            ["open", f"http://{s.TRAVEL_PLANNER_HOST}:{s.TRAVEL_PLANNER_PORT}"]  # noqa: S607
+        )
     uvicorn.run(
         "travel_planner.server:app",
         host=s.TRAVEL_PLANNER_HOST,

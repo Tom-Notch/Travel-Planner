@@ -59,7 +59,13 @@ _FALLBACK_INDEX = """<!doctype html>
 <meta charset="utf-8">
 <title>Travel-Planner — data ready</title>
 <style>
-  body { font-family: -apple-system, system-ui, sans-serif; max-width: 720px; margin: 4rem auto; padding: 0 1rem; line-height: 1.6; }
+  body {
+    font-family: -apple-system, system-ui, sans-serif;
+    max-width: 720px;
+    margin: 4rem auto;
+    padding: 0 1rem;
+    line-height: 1.6;
+  }
   pre { background: #f4f4f4; padding: 1rem; border-radius: 6px; overflow-x: auto; }
 </style>
 <h1>Travel-Planner</h1>

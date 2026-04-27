@@ -1,5 +1,5 @@
-import { DayCard } from './DayCard';
-import type { Trip } from '@/lib/types';
+import { DayCard } from "./DayCard";
+import type { Trip } from "@/lib/types";
 
 interface Props {
   trip: Trip;
@@ -13,9 +13,9 @@ export function DayList({ trip }: Props) {
           {trip.metadata.title}
         </h1>
         <p className="text-xs text-zinc-500 mt-0.5">
-          {trip.metadata.start_date} → {trip.metadata.end_date} ·{' '}
-          {trip.people.length} {trip.people.length === 1 ? 'person' : 'people'} ·{' '}
-          {trip.metadata.primary_destination}
+          {trip.metadata.start_date} → {trip.metadata.end_date} ·{" "}
+          {trip.people.length} {trip.people.length === 1 ? "person" : "people"}{" "}
+          · {trip.metadata.primary_destination}
         </p>
       </header>
       {trip.days.map((day, i) => (

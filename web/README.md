@@ -20,14 +20,14 @@ travel-planner serve
 
 ## Commands
 
-| Command           | Action                                         |
-| :---------------- | :--------------------------------------------- |
-| `npm install`     | Installs dependencies                          |
-| `npm run dev`     | Dev server at `localhost:4321`                 |
-| `npm run build`   | Build to `./dist/`                             |
-| `npm run preview` | Preview the build                              |
-| `npx vitest`      | Component tests                                |
-| `npx playwright test` | E2E (spins up dev server)                  |
+| Command               | Action                         |
+| :-------------------- | :----------------------------- |
+| `npm install`         | Installs dependencies          |
+| `npm run dev`         | Dev server at `localhost:4321` |
+| `npm run build`       | Build to `./dist/`             |
+| `npm run preview`     | Preview the build              |
+| `npx vitest`          | Component tests                |
+| `npx playwright test` | E2E (spins up dev server)      |
 
 ## Layout
 

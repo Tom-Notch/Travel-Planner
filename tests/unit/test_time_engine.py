@@ -37,8 +37,10 @@ def test_haversine_legs_chains_consecutive_items() -> None:
 
     legs = compute_legs_for_day(day, places, HaversineFallback())
     assert len(legs) == 2
-    assert legs[0].from_item_id == "a" and legs[0].to_item_id == "b"
-    assert legs[1].from_item_id == "b" and legs[1].to_item_id == "c"
+    assert legs[0].from_item_id == "a"
+    assert legs[0].to_item_id == "b"
+    assert legs[1].from_item_id == "b"
+    assert legs[1].to_item_id == "c"
     assert legs[0].duration_seconds is not None
     assert legs[0].duration_seconds > 0
 

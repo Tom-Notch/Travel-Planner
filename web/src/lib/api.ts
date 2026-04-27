@@ -3,11 +3,7 @@
  * /api/* to http://127.0.0.1:8787 (see astro.config.mjs).
  */
 
-import type {
-  MapsKeyResponse,
-  SnapshotsResponse,
-  TripBundle,
-} from './types';
+import type { MapsKeyResponse, SnapshotsResponse, TripBundle } from "./types";
 
 async function getJSON<T>(url: string): Promise<T> {
   const res = await fetch(url);
@@ -19,8 +15,8 @@ async function getJSON<T>(url: string): Promise<T> {
 
 async function postJSON<T>(url: string, body: unknown = {}): Promise<T> {
   const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    method: "POST",
+    headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
   if (!res.ok) {
@@ -30,10 +26,12 @@ async function postJSON<T>(url: string, body: unknown = {}): Promise<T> {
 }
 
 export const api = {
-  trip: () => getJSON<TripBundle>('/api/trip'),
-  snapshots: () => getJSON<SnapshotsResponse>('/api/snapshots'),
+  trip: () => getJSON<TripBundle>("/api/trip"),
+  snapshots: () => getJSON<SnapshotsResponse>("/api/snapshots"),
   loadSnapshot: (name: string) =>
-    postJSON<{ active: string }>(`/api/snapshots/load/${encodeURIComponent(name)}`),
-  mapsKey: () => getJSON<MapsKeyResponse>('/api/maps-key'),
-  health: () => getJSON<{ status: string }>('/api/health'),
+    postJSON<{ active: string }>(
+      `/api/snapshots/load/${encodeURIComponent(name)}`,
+    ),
+  mapsKey: () => getJSON<MapsKeyResponse>("/api/maps-key"),
+  health: () => getJSON<{ status: string }>("/api/health"),
 };

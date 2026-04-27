@@ -7,22 +7,23 @@ sync, fully agent-editable from Claude Code.
 
 > Sister project to [Housing-Radar](https://github.com/Tom-Notch/Housing-Radar).
 > Same architectural bones (Python 3.12 + conda + uv backend, Astro 5 + React 19
-> + shadcn frontend), different domain.
+>
+> - shadcn frontend), different domain.
 
 ## Design principles
 
 1. **Source code in git, trip data in local cache.** Everything under `plans/`
    is gitignored. The repo is a *codebase*; clone it, configure for your trip,
    and your trip data stays on your machine.
-2. **Agent-native.** A project skill at `.claude/skills/travel-planner/SKILL.md`
+1. **Agent-native.** A project skill at `.claude/skills/travel-planner/SKILL.md`
    teaches Claude (and Codex / Cursor agents) how to read & write the trip
    structure. You converse with the agent to add items; the planner renders.
-3. **Day-driven hierarchy.** Trip → Day → Item, ordered. Time arithmetic, gap
+1. **Day-driven hierarchy.** Trip → Day → Item, ordered. Time arithmetic, gap
    detection, opening-hours checks all derive from this shape.
-4. **One trip per clone.** Each cloned repo serves a single trip's data.
+1. **One trip per clone.** Each cloned repo serves a single trip's data.
    Snapshots inside `plans/snapshots/` let you keep alternatives (Plan A vs B
    vs what-if scenarios) and switch between them in one command.
-5. **Local-only UI.** Web UI runs on `localhost:8787`; never deployed publicly.
+1. **Local-only UI.** Web UI runs on `localhost:8787`; never deployed publicly.
 
 ## Quickstart
 
@@ -60,10 +61,10 @@ rest.
 
 ## Two run modes
 
-| Mode                       | Command                       | Use case                                                                               |
-| -------------------------- | ----------------------------- | -------------------------------------------------------------------------------------- |
+| Mode                       | Command                       | Use case                                                                                  |
+| -------------------------- | ----------------------------- | ----------------------------------------------------------------------------------------- |
 | **Static build** (default) | `travel-planner build --open` | One-shot. Output is a self-contained `plans/output/` folder you can email / take offline. |
-| **Server**                 | `travel-planner serve --open` | FastAPI at `localhost:8787`. Live editing from the agent. WebSocket-driven map sync. |
+| **Server**                 | `travel-planner serve --open` | FastAPI at `localhost:8787`. Live editing from the agent. WebSocket-driven map sync.      |
 
 ## Layout
 
