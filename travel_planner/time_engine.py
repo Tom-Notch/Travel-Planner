@@ -17,7 +17,7 @@ import math
 from datetime import datetime, time, timedelta
 from typing import Protocol
 
-from travel_planner.models import Day, GapWarning, Item, Leg, Place, Trip
+from travel_planner.models import Day, GapWarning, Item, ItemType, Leg, Place, Trip
 
 
 class DistanceProvider(Protocol):
@@ -55,8 +55,11 @@ def compute_legs_for_day(
 ) -> list[Leg]:
     """Compute legs between consecutive geocoded items in a day."""
     legs: list[Leg] = []
+    # Only include activity items (not transits) when computing legs — transit
+    # items are themselves the legs, so chaining them again would double-count.
+    activity_items = [i for i in day.items if i.type not in (ItemType.TRANSIT, ItemType.FLIGHT)]
     geocoded = [
-        (i, places.get(i.place_id)) for i in day.items if i.place_id
+        (i, places.get(i.place_id)) for i in activity_items if i.place_id
     ]
     geocoded = [(i, p) for (i, p) in geocoded if p and p.lat is not None and p.lng is not None]
 

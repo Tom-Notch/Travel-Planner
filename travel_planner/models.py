@@ -15,12 +15,27 @@ from pydantic import BaseModel, Field
 
 class ItemType(StrEnum):
     ACTIVITY = "activity"
-    TRANSIT = "transit"
+    TRANSIT = "transit"  # any in-trip movement: drive, walk, ferry, bus, subway, uber
     MEAL = "meal"
     LODGING_CHECK = "lodging_check"
-    FLIGHT = "flight"
+    FLIGHT = "flight"  # cross-airport transit, may cross time zones
     FREE_TIME = "free_time"
     NOTE = "note"
+
+
+class TransitMode(StrEnum):
+    """Specific mode for ItemType.TRANSIT or ItemType.FLIGHT."""
+
+    DRIVING = "driving"
+    WALKING = "walking"
+    UBER = "uber"
+    TAXI = "taxi"
+    BUS = "bus"
+    SUBWAY = "subway"
+    TRAIN = "train"
+    FERRY = "ferry"
+    FLIGHT = "flight"
+    SHUTTLE = "shuttle"
 
 
 class BookingStatus(StrEnum):
@@ -83,8 +98,36 @@ class Item(BaseModel):
     type: ItemType = ItemType.ACTIVITY
     title: str
     notes: str = ""
-    place_id: str | None = None  # FK → Place
+
+    # Activity items: place_id is where you are.
+    # Transit / flight items: from_place_id → to_place_id; place_id mirrors to_place_id.
+    place_id: str | None = None
+    from_place_id: str | None = None  # transit/flight only
+    to_place_id: str | None = None  # transit/flight only
+
+    # Mode for transit/flight items (None for activities).
+    mode: TransitMode | None = None
+
+    # Cached route geometry for transit/flight (encoded polyline or great-circle waypoints).
+    polyline: str | None = None  # Google encoded polyline (driving / walking)
+    waypoints: list[tuple[float, float]] = Field(default_factory=list)  # (lat, lng) for flights
+
     time_window: TimeWindow | None = None
+
+    # For flight items: dep + arr in their own time zones (IANA) so the UI can render
+    # "Depart 06:00 EDT → Arrive 13:42 HST (same day)". When None, fall back to
+    # from_place.timezone / to_place.timezone.
+    dep_timezone: str | None = None
+    arr_timezone: str | None = None
+
+    # Distance + duration metadata (Distance Matrix or Directions).
+    distance_meters: int | None = None
+    duration_seconds: int | None = None
+
+    # Carrier / flight number / line / etc. — free-form per mode.
+    carrier: str | None = None  # "United Airlines", "Uber", "Bus #20"
+    vehicle_id: str | None = None  # flight number, license plate
+
     cost_estimate_per_person: float | None = None  # USD
     cost_total: float | None = None  # USD (overrides per_person × headcount)
     booking_url: str | None = None
@@ -93,11 +136,18 @@ class Item(BaseModel):
     tags: list[str] = Field(default_factory=list)
 
 
+class DayPacing(StrEnum):
+    CHILL = "chill"  # 1-3 anchor items + lots of slack
+    BALANCED = "balanced"  # 4-6 anchor items, mom-friendly default
+    PACKED = "packed"  # 6+ anchor items, sunrise-to-sunset
+
+
 class Day(BaseModel):
     date: date
     title: str | None = None  # e.g., "Pearl Harbor + Luau"
     base: str | None = None  # e.g., "Waikiki", "Kona"
-    timezone: str = "Pacific/Honolulu"
+    primary_timezone: str = "Pacific/Honolulu"  # the day's dominant TZ
+    pacing: DayPacing | None = None  # None = inherit trip default
     items: list[Item] = Field(default_factory=list)
     notes: str = ""
 

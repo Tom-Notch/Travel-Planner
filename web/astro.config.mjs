@@ -15,7 +15,6 @@ export default defineConfig({
   },
 
   vite: {
-    // @ts-expect-error — rollup/rolldown plugin type mismatch is benign at runtime
     plugins: [tailwindcss()],
     server: {
       proxy: {

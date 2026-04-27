@@ -12,6 +12,20 @@ export type ItemType =
   | 'free_time'
   | 'note';
 
+export type TransitMode =
+  | 'driving'
+  | 'walking'
+  | 'uber'
+  | 'taxi'
+  | 'bus'
+  | 'subway'
+  | 'train'
+  | 'ferry'
+  | 'flight'
+  | 'shuttle';
+
+export type DayPacing = 'chill' | 'balanced' | 'packed';
+
 export type BookingStatus =
   | 'unbooked'
   | 'reserved'
@@ -46,13 +60,13 @@ export interface Place {
   rating?: number | null;
   user_ratings_total?: number | null;
   price_level?: number | null;
-  photos: string[];
+  photos?: string[];
   place_url?: string | null;
   street_view_url?: string | null;
-  opening_hours: string[];
+  opening_hours?: string[];
   timezone?: string | null;
   cached_at?: string | null;
-  notes: string;
+  notes?: string;
 }
 
 export interface TimeWindow {
@@ -67,7 +81,18 @@ export interface Item {
   title: string;
   notes: string;
   place_id?: string | null;
+  from_place_id?: string | null;
+  to_place_id?: string | null;
+  mode?: TransitMode | null;
+  polyline?: string | null;
+  waypoints?: [number, number][];
   time_window?: TimeWindow | null;
+  dep_timezone?: string | null;
+  arr_timezone?: string | null;
+  distance_meters?: number | null;
+  duration_seconds?: number | null;
+  carrier?: string | null;
+  vehicle_id?: string | null;
   cost_estimate_per_person?: number | null;
   cost_total?: number | null;
   booking_url?: string | null;
@@ -80,7 +105,8 @@ export interface Day {
   date: string; // "YYYY-MM-DD"
   title?: string | null;
   base?: string | null;
-  timezone: string;
+  primary_timezone: string;
+  pacing?: DayPacing | null;
   items: Item[];
   notes: string;
 }

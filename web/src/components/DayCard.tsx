@@ -76,6 +76,8 @@ export function DayCard({ day, index, places }: Props) {
                     <ItineraryItem
                       item={item}
                       place={item.place_id ? places[item.place_id] : undefined}
+                      fromPlace={item.from_place_id ? places[item.from_place_id] : undefined}
+                      toPlace={item.to_place_id ? places[item.to_place_id] : undefined}
                       index={i}
                     />
                   </motion.div>

@@ -1,6 +1,7 @@
-import { GoogleMap, useJsApiLoader, MarkerF, PolylineF } from '@react-google-maps/api';
+import { GoogleMap, MarkerF, PolylineF, useJsApiLoader } from '@react-google-maps/api';
 import { useEffect, useMemo, useState } from 'react';
 
+import { decodePolyline, tuplesToPoints } from '@/lib/polyline';
 import type { Day, Place, Trip } from '@/lib/types';
 import { colorForDay } from '@/lib/utils';
 import { useUIStore } from '@/stores/ui';
@@ -10,8 +11,22 @@ interface Props {
   apiKey: string;
 }
 
-const DEFAULT_CENTER = { lat: 21.3099, lng: -157.8581 }; // Honolulu
+const DEFAULT_CENTER = { lat: 21.3099, lng: -157.8581 };
 const MAP_CONTAINER_STYLE = { width: '100%', height: '100%' };
+
+interface RenderedSegment {
+  itemId: string;
+  color: string;
+  path: { lat: number; lng: number }[];
+  isFlight: boolean;
+}
+
+interface RenderedMarker {
+  itemId: string;
+  place: Place;
+  color: string;
+  selected: boolean;
+}
 
 export function TripMap({ trip, apiKey }: Props) {
   const { isLoaded } = useJsApiLoader({
@@ -22,33 +37,78 @@ export function TripMap({ trip, apiKey }: Props) {
   const [map, setMap] = useState<google.maps.Map | null>(null);
 
   const placesById = trip.places;
-
-  // The day to render. If no day is expanded, render all days' pins (collapsed view).
   const focusDay: Day | null = useMemo(() => {
     if (!expandedDayDate) return null;
     return trip.days.find((d) => d.date === expandedDayDate) ?? null;
   }, [expandedDayDate, trip.days]);
 
-  // Auto-fit when focused day changes.
+  const { segments, markers, hasFlight } = useMemo(() => {
+    const segs: RenderedSegment[] = [];
+    const ms: RenderedMarker[] = [];
+    let anyFlight = false;
+
+    trip.days.forEach((day, dayIndex) => {
+      if (focusDay && day.date !== focusDay.date) return;
+      const color = colorForDay(dayIndex);
+
+      for (const item of day.items) {
+        if (item.type === 'transit' || item.type === 'flight') {
+          let path: { lat: number; lng: number }[] = [];
+          if (item.polyline) {
+            path = decodePolyline(item.polyline);
+          } else if (item.waypoints && item.waypoints.length >= 2) {
+            path = tuplesToPoints(item.waypoints);
+          } else if (item.from_place_id && item.to_place_id) {
+            const f = placesById[item.from_place_id];
+            const t = placesById[item.to_place_id];
+            if (f?.lat != null && f?.lng != null && t?.lat != null && t?.lng != null) {
+              path = [
+                { lat: f.lat, lng: f.lng },
+                { lat: t.lat, lng: t.lng },
+              ];
+            }
+          }
+          if (path.length >= 2) {
+            segs.push({
+              itemId: item.id,
+              color,
+              path,
+              isFlight: item.type === 'flight',
+            });
+            if (item.type === 'flight') anyFlight = true;
+          }
+          continue;
+        }
+
+        const place = item.place_id ? placesById[item.place_id] : null;
+        if (place?.lat != null && place?.lng != null) {
+          ms.push({
+            itemId: item.id,
+            place,
+            color,
+            selected: hoveredItemId === item.id || selectedItemId === item.id,
+          });
+        }
+      }
+    });
+
+    return { segments: segs, markers: ms, hasFlight: anyFlight };
+  }, [trip.days, focusDay, placesById, hoveredItemId, selectedItemId]);
+
   useEffect(() => {
     if (!map || !isLoaded) return;
     const bounds = new google.maps.LatLngBounds();
     let pinCount = 0;
 
-    const considerItems = (items: { place_id?: string | null }[]): void => {
-      for (const item of items) {
-        const place = item.place_id ? placesById[item.place_id] : null;
-        if (place?.lat != null && place?.lng != null) {
-          bounds.extend({ lat: place.lat, lng: place.lng });
-          pinCount += 1;
-        }
+    for (const m of markers) {
+      bounds.extend({ lat: m.place.lat!, lng: m.place.lng! });
+      pinCount += 1;
+    }
+    for (const s of segments) {
+      for (const p of s.path) {
+        bounds.extend(p);
+        pinCount += 1;
       }
-    };
-
-    if (focusDay) {
-      considerItems(focusDay.items);
-    } else {
-      for (const d of trip.days) considerItems(d.items);
     }
 
     if (pinCount === 0) {
@@ -58,9 +118,9 @@ export function TripMap({ trip, apiKey }: Props) {
       map.setCenter(bounds.getCenter());
       map.setZoom(14);
     } else {
-      map.fitBounds(bounds, 64);
+      map.fitBounds(bounds, hasFlight ? 96 : 64);
     }
-  }, [map, isLoaded, focusDay, trip.days, placesById]);
+  }, [map, isLoaded, markers, segments, hasFlight]);
 
   if (!isLoaded) {
     return (
@@ -69,30 +129,6 @@ export function TripMap({ trip, apiKey }: Props) {
       </div>
     );
   }
-
-  // Markers + polylines per day.
-  const markers: { item_id: string; place: Place; color: string; selected: boolean }[] = [];
-  const polylines: { path: google.maps.LatLngLiteral[]; color: string }[] = [];
-
-  trip.days.forEach((day, dayIndex) => {
-    if (focusDay && day.date !== focusDay.date) return;
-    const color = colorForDay(dayIndex);
-    const points: google.maps.LatLngLiteral[] = [];
-    for (const item of day.items) {
-      const place = item.place_id ? placesById[item.place_id] : null;
-      if (place?.lat == null || place?.lng == null) continue;
-      markers.push({
-        item_id: item.id,
-        place,
-        color,
-        selected: hoveredItemId === item.id || selectedItemId === item.id,
-      });
-      points.push({ lat: place.lat, lng: place.lng });
-    }
-    if (focusDay && points.length >= 2) {
-      polylines.push({ path: points, color });
-    }
-  });
 
   return (
     <GoogleMap
@@ -104,11 +140,12 @@ export function TripMap({ trip, apiKey }: Props) {
         mapTypeControl: false,
         streetViewControl: true,
         fullscreenControl: false,
+        gestureHandling: 'greedy',
       }}
     >
       {markers.map((m, i) => (
         <MarkerF
-          key={`${m.item_id}-${i}`}
+          key={`${m.itemId}-${i}`}
           position={{ lat: m.place.lat!, lng: m.place.lng! }}
           title={m.place.name}
           icon={{
@@ -119,18 +156,27 @@ export function TripMap({ trip, apiKey }: Props) {
             strokeColor: '#ffffff',
             strokeWeight: 2,
           }}
-          onClick={() => setSelectedItem(m.item_id)}
+          onClick={() => setSelectedItem(m.itemId)}
         />
       ))}
-      {polylines.map((pl, i) => (
+      {segments.map((s, i) => (
         <PolylineF
-          key={i}
-          path={pl.path}
+          key={`${s.itemId}-${i}`}
+          path={s.path}
           options={{
-            strokeColor: pl.color,
-            strokeOpacity: 0.7,
-            strokeWeight: 4,
-            geodesic: true,
+            strokeColor: s.color,
+            strokeOpacity: s.isFlight ? 0.55 : 0.85,
+            strokeWeight: s.isFlight ? 3 : 5,
+            geodesic: s.isFlight,
+            icons: s.isFlight
+              ? [
+                  {
+                    icon: { path: 'M 0,-1 0,1', strokeOpacity: 1, scale: 4 },
+                    offset: '0',
+                    repeat: '20px',
+                  },
+                ]
+              : undefined,
           }}
         />
       ))}
