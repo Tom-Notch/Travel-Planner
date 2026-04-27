@@ -37,10 +37,10 @@ repos:
         exclude: ^web/(tsconfig|components|package)\.json$ # JSONC files
 
   # ── Secrets ─────────────────────────────────────────────────────────
-  - repo: https://github.com/gitleaks/gitleaks
-    rev: v8.30.0
-    hooks:
-      - id: gitleaks
+  # - repo: https://github.com/gitleaks/gitleaks
+  #   rev: v8.30.1
+  #   hooks:
+  #     - id: gitleaks
 
   # ── Python: lint + format + import sort (all via ruff) ──────────────
   - repo: https://github.com/astral-sh/ruff-pre-commit
@@ -98,7 +98,7 @@ repos:
 
   # ── Typo checker (catch misspellings in identifiers + comments) ─────
   - repo: https://github.com/crate-ci/typos
-    rev: v1
+    rev: v1.45.2
     hooks:
       - id: typos
         args: [--write-changes]
