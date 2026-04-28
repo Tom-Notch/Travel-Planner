@@ -29,14 +29,17 @@ interface TransitTotals {
 function computeTransitTotals(items: Item[]): TransitTotals {
   let drivingMin = 0;
   let ferryMin = 0;
-  let flightMin = 0;
   let walkingMin = 0;
   let otherTransitMin = 0;
+  // Flights on the same day are usually parallel (different family members
+  // splitting to different destinations). Summing would double-count. Take the
+  // longest flight (= time until last family member lands).
+  let flightMin = 0;
   for (const it of items) {
     const mins = itemDurationMinutes(it);
     if (mins <= 0) continue;
     if (it.type === "flight") {
-      flightMin += mins;
+      if (mins > flightMin) flightMin = mins;
     } else if (it.type === "transit") {
       const mode = it.mode;
       if (mode === "driving" || mode === "uber" || mode === "taxi") {
@@ -46,7 +49,7 @@ function computeTransitTotals(items: Item[]): TransitTotals {
       } else if (mode === "ferry") {
         ferryMin += mins;
       } else if (mode === "flight") {
-        flightMin += mins;
+        if (mins > flightMin) flightMin = mins;
       } else {
         otherTransitMin += mins;
       }
@@ -130,7 +133,10 @@ export function DayCard({ day, index, places }: Props) {
                     </span>
                   )}
                   {totals.flightMin > 0 && (
-                    <span className="ml-1 tabular-nums" title="Flight">
+                    <span
+                      className="ml-1 tabular-nums"
+                      title="Longest flight on this day (parallel flights are not summed)"
+                    >
                       ✈ {formatDuration(totals.flightMin * 60)}
                     </span>
                   )}
@@ -157,28 +163,45 @@ export function DayCard({ day, index, places }: Props) {
                   No items yet — ask the agent to add some.
                 </div>
               ) : (
-                day.items.map((item, i) => (
-                  <motion.div
-                    key={item.id}
-                    initial={{ opacity: 0, x: -8 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ delay: i * 0.04, duration: 0.18 }}
-                  >
-                    <ItineraryItem
-                      item={item}
-                      place={item.place_id ? places[item.place_id] : undefined}
-                      fromPlace={
-                        item.from_place_id
-                          ? places[item.from_place_id]
-                          : undefined
-                      }
-                      toPlace={
-                        item.to_place_id ? places[item.to_place_id] : undefined
-                      }
-                      index={i}
-                    />
-                  </motion.div>
-                ))
+                (() => {
+                  // Stop sequence numbers — match the map's per-day numbering
+                  // (transit/flight items don't get a number on the map).
+                  let stopSeq = 0;
+                  return day.items.map((item, i) => {
+                    const isStop =
+                      item.type !== "transit" && item.type !== "flight";
+                    if (isStop) stopSeq += 1;
+                    const seq = isStop ? stopSeq : undefined;
+                    return (
+                      <motion.div
+                        key={item.id}
+                        initial={{ opacity: 0, x: -8 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        transition={{ delay: i * 0.04, duration: 0.18 }}
+                      >
+                        <ItineraryItem
+                          item={item}
+                          place={
+                            item.place_id ? places[item.place_id] : undefined
+                          }
+                          fromPlace={
+                            item.from_place_id
+                              ? places[item.from_place_id]
+                              : undefined
+                          }
+                          toPlace={
+                            item.to_place_id
+                              ? places[item.to_place_id]
+                              : undefined
+                          }
+                          index={i}
+                          seq={seq}
+                          dayColor={color}
+                        />
+                      </motion.div>
+                    );
+                  });
+                })()
               )}
               {day.notes && (
                 <div className="px-2 pt-2 text-xs text-zinc-500 border-t border-zinc-100 dark:border-zinc-800 mt-2">

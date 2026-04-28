@@ -8,6 +8,8 @@ interface Props {
   index: number;
   fromPlace?: Place;
   toPlace?: Place;
+  seq?: number;
+  dayColor?: string;
 }
 
 const TYPE_EMOJI: Record<string, string> = {
@@ -38,6 +40,8 @@ export function ItineraryItem({
   index,
   fromPlace,
   toPlace,
+  seq,
+  dayColor,
 }: Props) {
   const { hoveredItemId, selectedItemId, setHoveredItem, setSelectedItem } =
     useUIStore();
@@ -97,8 +101,17 @@ export function ItineraryItem({
         )}
       </div>
       <div className="flex-1 min-w-0">
-        <div className="flex items-baseline gap-2">
-          <span className="text-base">{emoji}</span>
+        <div className="flex items-center gap-2">
+          {seq != null && (
+            <span
+              className="inline-flex items-center justify-center shrink-0 w-5 h-5 rounded-full text-[10px] font-bold text-white tabular-nums ring-1 ring-white dark:ring-zinc-900"
+              style={{ background: dayColor ?? "#737373" }}
+              aria-label={`Stop ${seq}`}
+            >
+              {seq}
+            </span>
+          )}
+          <span className="text-base leading-none">{emoji}</span>
           <h4 className="font-medium text-sm text-zinc-900 dark:text-zinc-100 truncate">
             {item.title}
           </h4>
@@ -222,16 +235,26 @@ function TransitItemRow({
               {route}
             </h4>
           </div>
-          <div className="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5">
-            {item.carrier} · {formatDuration(item.duration_seconds ?? null)}
+          <div className="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5 flex items-center flex-wrap gap-x-1.5">
+            {item.vehicle_id && (
+              <span
+                className="inline-flex items-center px-1.5 py-0.5 rounded bg-sky-100 dark:bg-sky-900/50 text-sky-800 dark:text-sky-200 font-mono text-[10px] font-semibold tracking-wider"
+                title="Flight number"
+              >
+                {item.vehicle_id}
+              </span>
+            )}
+            {item.carrier && <span>{item.carrier}</span>}
+            <span className="text-zinc-400">·</span>
+            <span>{formatDuration(item.duration_seconds ?? null)}</span>
             {arr && (
               <>
-                {" "}
-                · <span className="text-zinc-500">Depart</span>{" "}
+                <span className="text-zinc-400">·</span>
+                <span className="text-zinc-500">Depart</span>
                 <span className="font-medium">
                   {dep} {depTz}
-                </span>{" "}
-                <span className="text-zinc-500">→ Arrive</span>{" "}
+                </span>
+                <span className="text-zinc-500">→ Arrive</span>
                 <span className="font-medium">
                   {arr} {arrTz}
                 </span>

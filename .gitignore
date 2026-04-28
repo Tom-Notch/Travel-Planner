@@ -582,6 +582,9 @@ web/public/street_view/
 web/test-results/
 web/playwright-report/
 
+# User's past trip plan reference PDFs — local-only, not committed.
+reference/
+
 # Override the Python-section `lib/` rule so frontend src/lib survives.
 !web/src/lib/
 !web/src/lib/**

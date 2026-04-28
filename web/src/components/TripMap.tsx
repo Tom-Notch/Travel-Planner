@@ -1,6 +1,5 @@
 import {
   GoogleMap,
-  MarkerF,
   OverlayView,
   PolylineF,
   useJsApiLoader,
@@ -161,12 +160,20 @@ interface RenderedSegment {
   durationMinutes: number | null;
 }
 
+interface MarkerMember {
+  itemId: string;
+  seq: number;
+  title: string;
+}
+
 interface RenderedMarker {
   itemId: string;
   place: Place;
   color: string;
   selected: boolean;
   durationMinutes: number | null;
+  smallestSeq: number;
+  members: MarkerMember[];
 }
 
 interface SegmentLabel {
@@ -272,6 +279,10 @@ export function TripMap({ trip, apiKey }: Props) {
     trip.days.forEach((day, dayIndex) => {
       if (focusDay && day.date !== focusDay.date) return;
       const color = colorForDay(dayIndex);
+      let dayStopSeq = 0;
+      // Group markers at the same lat/lng (e.g., multiple items at the BnB,
+      // or pre/main/post at Pearl Harbor). Round to ~10m precision.
+      const groups = new Map<string, RenderedMarker>();
 
       for (const item of day.items) {
         if (item.type === "transit" || item.type === "flight") {
@@ -310,19 +321,100 @@ export function TripMap({ trip, apiKey }: Props) {
 
         const place = item.place_id ? placesById[item.place_id] : null;
         if (place?.lat != null && place?.lng != null) {
-          ms.push({
-            itemId: item.id,
-            place,
-            color,
-            selected: hoveredItemId === item.id || selectedItemId === item.id,
-            durationMinutes: itemDurationMinutes(item),
-          });
+          dayStopSeq += 1;
+          const key = `${place.lat.toFixed(4)},${place.lng.toFixed(4)}`;
+          const itemMins = itemDurationMinutes(item);
+          const isHotOrSelected =
+            hoveredItemId === item.id || selectedItemId === item.id;
+          const existing = groups.get(key);
+          if (existing) {
+            existing.members.push({
+              itemId: item.id,
+              seq: dayStopSeq,
+              title: item.title,
+            });
+            if (isHotOrSelected) existing.selected = true;
+            if (itemMins != null && itemMins > 0) {
+              existing.durationMinutes =
+                (existing.durationMinutes ?? 0) + itemMins;
+            }
+          } else {
+            groups.set(key, {
+              itemId: item.id,
+              place,
+              color,
+              selected: isHotOrSelected,
+              durationMinutes: itemMins,
+              smallestSeq: dayStopSeq,
+              members: [
+                { itemId: item.id, seq: dayStopSeq, title: item.title },
+              ],
+            });
+          }
         }
       }
+
+      for (const g of groups.values()) ms.push(g);
     });
 
     return { segments: segs, markers: ms, hasFlight: anyFlight };
   }, [trip.days, focusDay, placesById, hoveredItemId, selectedItemId]);
+
+  // Cluster markers that are close in screen pixels (e.g., Giovanni's +
+  // Matsumoto in Hale'iwa town). Re-runs on zoom change.
+  const clusteredMarkers: RenderedMarker[] = useMemo(() => {
+    if (!map || !isLoaded || markers.length === 0) return markers;
+    const proj = map.getProjection();
+    const zoom = map.getZoom();
+    if (!proj || zoom == null) return markers;
+    const scale = Math.pow(2, zoom);
+    const THRESHOLD_PX = 28;
+    const THRESHOLD_SQ = THRESHOLD_PX * THRESHOLD_PX;
+
+    const pixelPos = markers.map((m) => {
+      if (m.place.lat == null || m.place.lng == null) return { x: 0, y: 0 };
+      const pt = proj.fromLatLngToPoint(
+        new google.maps.LatLng(m.place.lat, m.place.lng),
+      );
+      return pt ? { x: pt.x * scale, y: pt.y * scale } : { x: 0, y: 0 };
+    });
+
+    const used = new Set<number>();
+    const result: RenderedMarker[] = [];
+    for (let i = 0; i < markers.length; i++) {
+      if (used.has(i)) continue;
+      used.add(i);
+      const acc: RenderedMarker = {
+        ...markers[i],
+        members: [...markers[i].members],
+        place: { ...markers[i].place },
+      };
+      let count = 1;
+      let sumLat = markers[i].place.lat ?? 0;
+      let sumLng = markers[i].place.lng ?? 0;
+      for (let j = i + 1; j < markers.length; j++) {
+        if (used.has(j)) continue;
+        const dx = pixelPos[i].x - pixelPos[j].x;
+        const dy = pixelPos[i].y - pixelPos[j].y;
+        if (dx * dx + dy * dy < THRESHOLD_SQ) {
+          used.add(j);
+          acc.members.push(...markers[j].members);
+          acc.smallestSeq = Math.min(acc.smallestSeq, markers[j].smallestSeq);
+          acc.durationMinutes =
+            (acc.durationMinutes ?? 0) + (markers[j].durationMinutes ?? 0);
+          if (markers[j].selected) acc.selected = true;
+          sumLat += markers[j].place.lat ?? 0;
+          sumLng += markers[j].place.lng ?? 0;
+          count += 1;
+        }
+      }
+      if (count > 1) {
+        acc.place = { ...acc.place, lat: sumLat / count, lng: sumLng / count };
+      }
+      result.push(acc);
+    }
+    return result;
+  }, [markers, map, isLoaded, mapBounds]);
 
   // Duration labels — only show on the expanded day (option B per user spec).
   const segmentLabels: SegmentLabel[] = useMemo(() => {
@@ -347,7 +439,7 @@ export function TripMap({ trip, apiKey }: Props) {
   const markerLabels: MarkerLabel[] = useMemo(() => {
     if (!focusDay) return [];
     const out: MarkerLabel[] = [];
-    for (const m of markers) {
+    for (const m of clusteredMarkers) {
       if (
         m.durationMinutes == null ||
         m.durationMinutes < STAY_LABEL_MIN_MINUTES
@@ -365,7 +457,7 @@ export function TripMap({ trip, apiKey }: Props) {
       });
     }
     return out;
-  }, [focusDay, markers]);
+  }, [focusDay, clusteredMarkers]);
 
   useEffect(() => {
     if (!map || !isLoaded) return;
@@ -481,22 +573,56 @@ export function TripMap({ trip, apiKey }: Props) {
         isFractionalZoomEnabled: true,
       }}
     >
-      {markers.map((m, i) => (
-        <MarkerF
-          key={`${m.itemId}-${i}`}
-          position={{ lat: m.place.lat!, lng: m.place.lng! }}
-          title={m.place.name}
-          icon={{
-            path: google.maps.SymbolPath.CIRCLE,
-            scale: m.selected ? 11 : 8,
-            fillColor: m.color,
-            fillOpacity: 0.9,
-            strokeColor: "#ffffff",
-            strokeWeight: 2,
-          }}
-          onClick={() => setSelectedItem(m.itemId)}
-        />
-      ))}
+      {clusteredMarkers.map((m, i) => {
+        const focusedMember =
+          m.members.find((x) => x.itemId === selectedItemId) ??
+          m.members.find((x) => x.itemId === hoveredItemId);
+        const displaySeq = focusedMember?.seq ?? m.smallestSeq;
+        const tooltip = m.members.map((x) => `${x.seq}. ${x.title}`).join("\n");
+        const size = m.selected ? 28 : 22;
+        return (
+          <OverlayView
+            key={`marker-${m.itemId}-${i}`}
+            position={{ lat: m.place.lat!, lng: m.place.lng! }}
+            mapPaneName={OverlayView.OVERLAY_MOUSE_TARGET}
+            getPixelPositionOffset={(width, height) => ({
+              x: -(width / 2),
+              y: -(height / 2),
+            })}
+          >
+            <div
+              title={`${m.place.name}\n${tooltip}`}
+              onClick={() => {
+                const target = focusedMember ?? m.members[0];
+                setSelectedItem(target.itemId);
+              }}
+              style={{
+                width: size,
+                height: size,
+                borderRadius: "50%",
+                background: m.color,
+                border: "2px solid #ffffff",
+                boxShadow: "0 1px 3px rgba(0,0,0,0.35)",
+                color: "#ffffff",
+                fontWeight: 700,
+                fontSize: m.selected ? 13 : 11,
+                lineHeight: 1,
+                fontFamily:
+                  "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                cursor: "pointer",
+                pointerEvents: "auto",
+                userSelect: "none",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {displaySeq}
+            </div>
+          </OverlayView>
+        );
+      })}
       {segments.map((s, i) => (
         <PolylineF
           key={`${s.itemId}-${i}`}
