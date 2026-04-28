@@ -134,11 +134,11 @@ def enrich_transit_items(
                 # "via:ORD" / "via:LAX" to control layover routing.
                 if item.type == ItemType.FLIGHT or item.mode == TransitMode.FLIGHT:
                     via = [t.split(":", 1)[1] for t in item.tags if t.startswith("via:")]
-                    iatas: list[str] = []
-                    if "iata" in (from_p.notes or "").lower() or len(from_p.id) <= 4:
-                        iatas.append(from_p.id.upper().replace("-AIRPORT", "").split("-")[0])
-                    iatas += via
-                    iatas.append(to_p.id.upper().replace("-AIRPORT", "").split("-")[0])
+                    iatas: list[str] = [
+                        from_p.id.upper().replace("-AIRPORT", "").split("-")[0],
+                        *via,
+                        to_p.id.upper().replace("-AIRPORT", "").split("-")[0],
+                    ]
                     waypoints = flight_path_through(*iatas)
                     if waypoints:
                         item.waypoints = waypoints

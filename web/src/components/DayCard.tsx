@@ -1,8 +1,8 @@
 import { motion, AnimatePresence } from "framer-motion";
 
 import { ItineraryItem } from "./ItineraryItem";
-import type { Day, Place } from "@/lib/types";
-import { cn, colorForDay, formatDate } from "@/lib/utils";
+import type { Day, Item, Place } from "@/lib/types";
+import { cn, colorForDay, formatDate, formatDuration } from "@/lib/utils";
 import { useUIStore } from "@/stores/ui";
 
 interface Props {
@@ -11,11 +11,62 @@ interface Props {
   places: Record<string, Place>;
 }
 
+function itemDurationMinutes(item: Item): number {
+  if (item.duration_seconds && item.duration_seconds > 0) {
+    return item.duration_seconds / 60;
+  }
+  return item.time_window?.duration_minutes ?? 0;
+}
+
+interface TransitTotals {
+  drivingMin: number;
+  ferryMin: number;
+  flightMin: number;
+  walkingMin: number;
+  otherTransitMin: number;
+}
+
+function computeTransitTotals(items: Item[]): TransitTotals {
+  let drivingMin = 0;
+  let ferryMin = 0;
+  let flightMin = 0;
+  let walkingMin = 0;
+  let otherTransitMin = 0;
+  for (const it of items) {
+    const mins = itemDurationMinutes(it);
+    if (mins <= 0) continue;
+    if (it.type === "flight") {
+      flightMin += mins;
+    } else if (it.type === "transit") {
+      const mode = it.mode;
+      if (mode === "driving" || mode === "uber" || mode === "taxi") {
+        drivingMin += mins;
+      } else if (mode === "walking") {
+        walkingMin += mins;
+      } else if (mode === "ferry") {
+        ferryMin += mins;
+      } else if (mode === "flight") {
+        flightMin += mins;
+      } else {
+        otherTransitMin += mins;
+      }
+    }
+  }
+  return { drivingMin, ferryMin, flightMin, walkingMin, otherTransitMin };
+}
+
 export function DayCard({ day, index, places }: Props) {
   const { expandedDayDate, setExpandedDay } = useUIStore();
   const isExpanded = expandedDayDate === day.date;
   const { weekday, monthDay } = formatDate(day.date);
   const color = colorForDay(index);
+  const totals = computeTransitTotals(day.items);
+  const totalTransitMin =
+    totals.drivingMin +
+    totals.ferryMin +
+    totals.flightMin +
+    totals.walkingMin +
+    totals.otherTransitMin;
 
   return (
     <div
@@ -44,10 +95,46 @@ export function DayCard({ day, index, places }: Props) {
                 {day.title}
               </div>
             )}
-            <div className="text-xs text-zinc-500">
-              {day.items.length} item{day.items.length === 1 ? "" : "s"}
-              {day.base && (
-                <span className="ml-1.5 text-zinc-400">• {day.base}</span>
+            <div className="text-xs text-zinc-500 flex items-center flex-wrap gap-x-1.5">
+              <span>
+                {day.items.length} item{day.items.length === 1 ? "" : "s"}
+              </span>
+              {day.base && <span className="text-zinc-400">• {day.base}</span>}
+              {totalTransitMin > 0 && (
+                <span className="text-zinc-400">
+                  •
+                  {totals.drivingMin > 0 && (
+                    <span
+                      className="ml-1 tabular-nums"
+                      title="Driving / car transit"
+                    >
+                      🚗 {formatDuration(totals.drivingMin * 60)}
+                    </span>
+                  )}
+                  {totals.ferryMin > 0 && (
+                    <span className="ml-1 tabular-nums" title="Ferry / boat">
+                      ⛴ {formatDuration(totals.ferryMin * 60)}
+                    </span>
+                  )}
+                  {totals.walkingMin > 0 && (
+                    <span className="ml-1 tabular-nums" title="Walking">
+                      🚶 {formatDuration(totals.walkingMin * 60)}
+                    </span>
+                  )}
+                  {totals.otherTransitMin > 0 && (
+                    <span
+                      className="ml-1 tabular-nums"
+                      title="Bus / train / other transit"
+                    >
+                      🚆 {formatDuration(totals.otherTransitMin * 60)}
+                    </span>
+                  )}
+                  {totals.flightMin > 0 && (
+                    <span className="ml-1 tabular-nums" title="Flight">
+                      ✈ {formatDuration(totals.flightMin * 60)}
+                    </span>
+                  )}
+                </span>
               )}
             </div>
           </div>
