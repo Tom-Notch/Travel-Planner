@@ -360,6 +360,24 @@ export function TripMap({ trip, apiKey }: Props) {
     return { segments: segs, markers: ms, hasFlight: anyFlight };
   }, [trip.days, focusDay, placesById, hoveredItemId, selectedItemId]);
 
+  // Candidate pins: every place in places/*.json that ISN'T currently
+  // referenced by any scheduled item. Rendered as faint gray dots so the
+  // user can see the full POI bank on the map and visually plan ('drop pins
+  // and string them' workflow).
+  const candidatePins: Place[] = useMemo(() => {
+    const usedIds = new Set<string>();
+    for (const day of trip.days) {
+      for (const item of day.items) {
+        if (item.place_id) usedIds.add(item.place_id);
+        if (item.from_place_id) usedIds.add(item.from_place_id);
+        if (item.to_place_id) usedIds.add(item.to_place_id);
+      }
+    }
+    return Object.values(trip.places).filter(
+      (p) => p.lat != null && p.lng != null && !usedIds.has(p.id),
+    );
+  }, [trip.places, trip.days]);
+
   // Cluster markers that are close in screen pixels (e.g., Giovanni's +
   // Matsumoto in Hale'iwa town). Re-runs on zoom change.
   const clusteredMarkers: RenderedMarker[] = useMemo(() => {
@@ -573,6 +591,31 @@ export function TripMap({ trip, apiKey }: Props) {
         isFractionalZoomEnabled: true,
       }}
     >
+      {candidatePins.map((p) => (
+        <OverlayView
+          key={`candidate-${p.id}`}
+          position={{ lat: p.lat!, lng: p.lng! }}
+          mapPaneName={OverlayView.OVERLAY_MOUSE_TARGET}
+          getPixelPositionOffset={(width, height) => ({
+            x: -(width / 2),
+            y: -(height / 2),
+          })}
+        >
+          <div
+            title={p.name}
+            style={{
+              width: 9,
+              height: 9,
+              borderRadius: "50%",
+              background: "rgba(120, 120, 120, 0.5)",
+              border: "1.5px solid rgba(255, 255, 255, 0.85)",
+              boxShadow: "0 0 1px rgba(0,0,0,0.4)",
+              cursor: "pointer",
+              pointerEvents: "auto",
+            }}
+          />
+        </OverlayView>
+      ))}
       {clusteredMarkers.map((m, i) => {
         const focusedMember =
           m.members.find((x) => x.itemId === selectedItemId) ??

@@ -194,11 +194,23 @@ def load_planner(planner_path: Path) -> tuple[list[Candidate], list[Lock], Const
         zones=zones,
     )
 
+    bnb_id = cons_raw["bnb_place_id"]
     candidates: list[Candidate] = []
     for c in raw.get("candidates", []):
         ow = c.get("open_window", ["00:00", "23:59"])
         wd_names = c.get("valid_weekdays", list(WEEKDAYS))
         place_id = c["place"]
+        # BnB-once-per-day rule: never schedule a candidate that IS the BnB.
+        # The solver structurally routes BnB→...→BnB with no mid-day return; an
+        # explicit BnB candidate would let it sneak in as "rest at BnB", which
+        # forces a wasted drive-home + drive-back-out. Skip + warn instead.
+        if place_id == bnb_id:
+            print(
+                f"warn: dropping candidate {place_id!r} — equals BnB; "
+                f"BnB-once-per-day rule says no mid-day BnB returns",
+                file=sys.stderr,
+            )
+            continue
         candidates.append(
             Candidate(
                 place_id=place_id,
