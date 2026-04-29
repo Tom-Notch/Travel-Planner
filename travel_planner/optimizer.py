@@ -19,6 +19,23 @@ Pipeline
     restaurant is used at most once across the whole trip.
 4.  **Emit** — write ``days/<date>.yaml`` matching the existing snapshot
     format, with explicit BnB-return drives between activities.
+
+KNOWN LIMITATION — NEEDS FOLLOW-UP
+----------------------------------
+Hyperparameters are currently hand-tuned per trip (max_drive_minutes_per_day,
+max_zones_per_day, max_items_per_day, max_energy_per_day, day_fill_bonus,
+pair_drive_weight, drive_buffer_minutes). Switching to a different city /
+trip length / user profile will require re-tuning. Architectural fix path:
+
+- Replace hard caps with soft penalties in the objective (let CP-SAT find
+  the equilibrium; no threshold to tune).
+- Derive trip-specific scales from the candidate-set itself (e.g.
+  drive_buffer_minutes = median pairwise drive; max_items_per_day from
+  active-window ÷ median activity duration).
+- LLM-as-router proposes initial weights from trip metadata (Hawaii vs
+  Tokyo vs solo backpacking → different defaults).
+- Pareto sweep over (α drive, β zone, γ energy) — present a frontier of
+  plans rather than a single tuned point.
 """
 
 from __future__ import annotations
@@ -66,6 +83,7 @@ class Candidate:
     cost_per_person: float | None = None
     booking_url: str | None = None
     tags: tuple[str, ...] = ()
+    zone: str | None = None  # geographic zone slug (matches zones.* in planner.yaml)
 
 
 @dataclass(frozen=True)
@@ -90,6 +108,9 @@ class Constraints:
     pair_drive_weight: int = 3  # multiplier on within-day pairwise drive
     max_high_energy_per_day: int = 1
     high_energy_threshold: int = 5
+    max_zones_per_day: int = 2
+    # zones[name] = set of adjacent zone names. None means no zone constraint.
+    zones: dict[str, frozenset[str]] | None = None
 
 
 @dataclass
@@ -141,6 +162,21 @@ def _to_hhmmss(mins: int) -> str:
 def load_planner(planner_path: Path) -> tuple[list[Candidate], list[Lock], Constraints]:
     raw = yaml.safe_load(planner_path.read_text(encoding="utf-8"))
     cons_raw = raw["constraints"]
+
+    # Zone graph (optional): zones map name → set(adjacent_names).
+    zones_raw = raw.get("zones") or {}
+    zones: dict[str, frozenset[str]] | None = None
+    if zones_raw:
+        zones = {name: frozenset(spec.get("adjacent", [])) for name, spec in zones_raw.items()}
+        # Symmetrize: if A says B is adjacent, ensure B's set includes A.
+        symmetric: dict[str, set[str]] = {n: set(adj) for n, adj in zones.items()}
+        for n, adj in zones.items():
+            for other in adj:
+                symmetric.setdefault(other, set()).add(n)
+        zones = {n: frozenset(adj) for n, adj in symmetric.items()}
+
+    zone_assignments: dict[str, str] = raw.get("zone_assignments") or {}
+
     constraints = Constraints(
         bnb_place_id=cons_raw["bnb_place_id"],
         earliest_minutes=_parse_hhmm(cons_raw.get("earliest_start", "09:00")),
@@ -154,15 +190,18 @@ def load_planner(planner_path: Path) -> tuple[list[Candidate], list[Lock], Const
         pair_drive_weight=cons_raw.get("pair_drive_weight", 3),
         max_high_energy_per_day=cons_raw.get("max_high_energy_per_day", 1),
         high_energy_threshold=cons_raw.get("high_energy_threshold", 5),
+        max_zones_per_day=cons_raw.get("max_zones_per_day", 2),
+        zones=zones,
     )
 
     candidates: list[Candidate] = []
     for c in raw.get("candidates", []):
         ow = c.get("open_window", ["00:00", "23:59"])
         wd_names = c.get("valid_weekdays", list(WEEKDAYS))
+        place_id = c["place"]
         candidates.append(
             Candidate(
-                place_id=c["place"],
+                place_id=place_id,
                 kind=c["kind"],
                 duration_minutes=int(c["duration_minutes"]),
                 energy_cost=int(c.get("energy_cost", 3)),
@@ -177,6 +216,7 @@ def load_planner(planner_path: Path) -> tuple[list[Candidate], list[Lock], Const
                 cost_per_person=c.get("cost_per_person"),
                 booking_url=c.get("booking_url"),
                 tags=tuple(c.get("tags", [])),
+                zone=c.get("zone") or zone_assignments.get(place_id),
             )
         )
 
@@ -205,7 +245,115 @@ def load_places(places_dir: Path) -> dict[str, Place]:
     return out
 
 
-# ── Stage 1: CP-SAT day-assignment ──────────────────────────────────────
+# ── Stage 1a: Gillett-Miller polar-sweep day-assignment ─────────────────
+
+
+def _polar_angle(c: Candidate, bnb: Place, places: dict[str, Place]) -> float:
+    """Polar angle from BnB to the candidate's location, in radians."""
+    p = places.get(c.place_id)
+    if p is None or p.lat is None or p.lng is None or bnb.lat is None or bnb.lng is None:
+        return 0.0
+    return math.atan2(p.lat - bnb.lat, p.lng - bnb.lng)
+
+
+def _angular_distance(a: float, b: float) -> float:
+    """Wrap-around angular distance in radians, in [0, π]."""
+    diff = a - b
+    while diff > math.pi:
+        diff -= 2 * math.pi
+    while diff < -math.pi:
+        diff += 2 * math.pi
+    return abs(diff)
+
+
+def sweep_assignment(
+    candidates: list[Candidate],
+    locks: list[Lock],
+    constraints: Constraints,
+    places: dict[str, Place],
+) -> dict[date_t, list[Candidate]]:
+    """Gillett-Miller (1974) polar-sweep clustering, adapted for time-window
+    + weekday-constrained multi-day tourist trip design.
+
+    Pipeline
+    --------
+    1. Pin locked anchors to their fixed days.
+    2. Sort remaining (non-restaurant) candidates by polar angle from BnB
+       — ties broken by descending anchor_score so high-value items are
+       placed before less-valuable angular neighbors.
+    3. For each candidate in sweep order, find the *feasible* set of days
+       (weekday OK, energy/drive/time/items budgets unbroken) and choose
+       the day whose existing items are angularly closest. This is the
+       gestalt "items in the same direction cluster on the same day"
+       intuition, formalized.
+    """
+    bnb = places.get(constraints.bnb_place_id)
+    if bnb is None or bnb.lat is None or bnb.lng is None:
+        raise RuntimeError("BnB has no coordinates")
+
+    activities = [c for c in candidates if c.kind != "restaurant"]
+    days = list(constraints.active_days)
+    buckets: dict[date_t, list[Candidate]] = {d: [] for d in days}
+    by_place = {c.place_id: c for c in activities}
+
+    # Pin locks first
+    locked: set[str] = set()
+    for lock in locks:
+        if lock.place_id in by_place and lock.day in buckets:
+            buckets[lock.day].append(by_place[lock.place_id])
+            locked.add(lock.place_id)
+
+    # Pre-compute polar angle + drive-from-BnB for every candidate
+    angles = {c.place_id: _polar_angle(c, bnb, places) for c in activities}
+    drive_to_min = {
+        c.place_id: drive_seconds(bnb, places.get(c.place_id, bnb)) // 60 for c in activities
+    }
+
+    def fits_day(c: Candidate, d: date_t) -> bool:
+        if d.weekday() not in c.valid_weekdays:
+            return False
+        cur = buckets[d]
+        if len(cur) >= constraints.max_items_per_day:
+            return False
+        if sum(x.energy_cost for x in cur) + c.energy_cost > constraints.max_energy_per_day:
+            return False
+        if c.energy_cost >= constraints.high_energy_threshold:
+            cur_high = sum(1 for x in cur if x.energy_cost >= constraints.high_energy_threshold)
+            if cur_high >= constraints.max_high_energy_per_day:
+                return False
+        cur_drive = sum(2 * drive_to_min[x.place_id] for x in cur)
+        if cur_drive + 2 * drive_to_min[c.place_id] > constraints.max_drive_minutes_per_day:
+            return False
+        cur_time = sum(x.duration_minutes + constraints.drive_buffer_minutes for x in cur)
+        avail = constraints.latest_minutes - constraints.earliest_minutes
+        if cur_time + c.duration_minutes + constraints.drive_buffer_minutes > avail:
+            return False
+        return True
+
+    def angular_dist_to_day(c: Candidate, d: date_t) -> float:
+        cur = buckets[d]
+        if not cur:
+            return 0.0
+        avg = sum(angles[x.place_id] for x in cur) / len(cur)
+        return _angular_distance(angles[c.place_id], avg)
+
+    # Sort unlocked candidates by polar angle (sweep direction), then by
+    # descending anchor_score so high-value items get first dibs on a day.
+    unlocked = [c for c in activities if c.place_id not in locked]
+    unlocked.sort(key=lambda c: (angles[c.place_id], -c.anchor_score))
+
+    for c in unlocked:
+        feasible = [d for d in days if fits_day(c, d)]
+        if not feasible:
+            continue  # dropped — no day has capacity for this candidate
+        # Tie-break: tightest angular cluster, then earliest day
+        chosen = min(feasible, key=lambda d: (angular_dist_to_day(c, d), d.toordinal()))
+        buckets[chosen].append(c)
+
+    return buckets
+
+
+# ── Stage 1b: CP-SAT day-assignment (alternative; kept for comparison) ──
 
 
 def solve_assignment(
@@ -310,6 +458,48 @@ def solve_assignment(
         # df == 0 ⇒ sum(x[*, di]) ≤ 1
         model.Add(sum(x[ci, di] for ci in range(n_cands)) <= 1).OnlyEnforceIf(df.Not())
         day_filled.append(df)
+
+    # Geographic zone constraint — per day, items must lie in ≤ max_zones_per_day
+    # zones, and any pair of zones used together must be adjacent in the zone
+    # graph. This is the LLM-as-router step: I (the LLM) hand-label each
+    # candidate's zone; CP-SAT enforces the topology. Encoding:
+    #   zone_used[d, z] ⟺ any candidate with zone z assigned to day d
+    #   sum_z zone_used[d, z] ≤ max_zones_per_day
+    #   ∀ non-adjacent pairs (z1, z2): zone_used[d, z1] + zone_used[d, z2] ≤ 1
+    if constraints.zones:
+        zone_names = sorted(constraints.zones.keys())
+        zone_to_cands: dict[str, list[int]] = {z: [] for z in zone_names}
+        unzoned: list[str] = []
+        for ci, cand in enumerate(activities):
+            if cand.zone and cand.zone in zone_to_cands:
+                zone_to_cands[cand.zone].append(ci)
+            else:
+                unzoned.append(cand.place_id)
+        if unzoned:
+            print(
+                f"warn: {len(unzoned)} candidates lack zone tag: {unzoned[:6]}",
+                file=sys.stderr,
+            )
+
+        zone_used: dict[tuple[int, str], cp_model.IntVar] = {}
+        for di in range(n_days):
+            for z in zone_names:
+                zu = model.NewBoolVar(f"zone_used_{di}_{z}")
+                zone_used[(di, z)] = zu
+                members = [x[ci, di] for ci in zone_to_cands[z]]
+                if members:
+                    model.AddMaxEquality(zu, members)
+                else:
+                    model.Add(zu == 0)
+            model.Add(sum(zone_used[(di, z)] for z in zone_names) <= constraints.max_zones_per_day)
+
+        # Forbid non-adjacent zone pairs on the same day
+        for i, z1 in enumerate(zone_names):
+            adj1 = constraints.zones.get(z1, frozenset())
+            for z2 in zone_names[i + 1 :]:
+                if z2 not in adj1:
+                    for di in range(n_days):
+                        model.Add(zone_used[(di, z1)] + zone_used[(di, z2)] <= 1)
 
     # Within-day pairwise drive penalty — drives geographic clustering. For
     # each pair (c1, c2) and day d, z=1 iff both are scheduled that day; we
@@ -455,6 +645,55 @@ def _gap_for_meal(
     return gap_start, gap_end
 
 
+def _meal_type_for_clock(t_minutes: int) -> str:
+    """Classify a clock time into meal type used by restaurant filter."""
+    if t_minutes < 11 * 60:
+        return "snack"
+    if t_minutes < 15 * 60:
+        return "lunch"
+    if t_minutes < 17 * 60:
+        return "snack"
+    return "dinner"
+
+
+def _find_gaps(seq: list[ScheduledItem], lo: int, hi: int, min_gap: int) -> list[tuple[int, int]]:
+    """Every gap of ≥ min_gap minutes within [lo, hi] not covered by any item."""
+    sorted_seq = sorted(seq, key=lambda x: x.start_minutes)
+    pts = [(lo, lo)] + [(s.start_minutes, s.end_minutes) for s in sorted_seq] + [(hi, hi)]
+    gaps: list[tuple[int, int]] = []
+    for i in range(len(pts) - 1):
+        a, b = pts[i][1], pts[i + 1][0]
+        if b - a >= min_gap:
+            gaps.append((max(a, lo), min(b, hi)))
+    return gaps
+
+
+def _zones_used_in_seq(seq: list[ScheduledItem]) -> set[str]:
+    return {s.candidate.zone for s in seq if s.candidate.zone}
+
+
+def _zone_addition_ok(
+    seq: list[ScheduledItem],
+    new_zone: str | None,
+    constraints: Constraints,
+) -> bool:
+    """Return True if adding an item with `new_zone` keeps the day's zone
+    set within max_zones_per_day and adjacency-feasible."""
+    if not constraints.zones or not new_zone:
+        return True
+    cur_zones = _zones_used_in_seq(seq)
+    proposed = cur_zones | {new_zone}
+    if len(proposed) > constraints.max_zones_per_day:
+        return False
+    # All pairs must be adjacent (or equal) in the zone graph
+    proposed_list = list(proposed)
+    for i, z1 in enumerate(proposed_list):
+        for z2 in proposed_list[i + 1 :]:
+            if z2 not in constraints.zones.get(z1, frozenset()):
+                return False
+    return True
+
+
 def slot_fill_meals(
     day: date_t,
     seq: list[ScheduledItem],
@@ -463,60 +702,90 @@ def slot_fill_meals(
     used_restaurants: set[str],
     constraints: Constraints,
 ) -> list[ScheduledItem]:
-    """Insert one lunch + one dinner from the restaurant pool, if a viable
-    gap exists. Mutates `used_restaurants`."""
+    """Aggressively fill gaps with restaurants. The "restaurants are mutable"
+    rule means we should place *more* of them, not fewer — they fill dead
+    time on otherwise-sparse days. Approach: each round, find every gap
+    ≥ 30 min within operating hours, classify by clock time
+    (snack / lunch / dinner), and insert the highest-scoring open
+    compatible restaurant whose zone respects the day's zone-adjacency
+    invariant. Iterates until no further insertions are feasible.
+
+    Each restaurant is used at most once across the trip.
+    """
     weekday = day.weekday()
     restaurants = [c for c in candidates if c.kind == "restaurant"]
     out = list(seq)
 
-    for meal, target, half in [("lunch", 12 * 60 + 30, 90), ("dinner", 19 * 60, 90)]:
-        gap = _gap_for_meal(out, target, half)
-        if gap is None:
-            continue
-        gap_start, gap_end = gap
-        # Filter eligible restaurants
-        eligible: list[Candidate] = []
-        for r in restaurants:
-            if r.place_id in used_restaurants:
-                continue
-            if r.meal_type not in (meal, "snack"):
-                continue
-            if weekday not in r.valid_weekdays:
-                continue
-            # Restaurant must fit within the gap and within its own open window
-            earliest = max(gap_start, r.open_min)
-            latest = min(gap_end, r.open_max)
-            if earliest + r.duration_minutes > latest:
-                continue
-            eligible.append(r)
-        if not eligible:
-            continue
+    bnb = places.get(constraints.bnb_place_id)
 
-        # Score: prefer higher anchor + closer to nearby items.
-        # Bind gap bounds as default args so the closure doesn't capture
-        # the loop variable.
-        def score_r(r: Candidate, _gs: int = gap_start, _ge: int = gap_end) -> float:
-            base = r.anchor_score
-            place = places.get(r.place_id)
-            prev = next((s for s in reversed(out) if s.end_minutes <= _gs), None)
-            nxt = next((s for s in out if s.start_minutes >= _ge), None)
-            drive_penalty = 0.0
-            if prev and place:
-                prev_p = places.get(prev.candidate.place_id)
-                if prev_p:
-                    drive_penalty += drive_seconds(prev_p, place) / 60.0
-            if nxt and place:
-                nxt_p = places.get(nxt.candidate.place_id)
-                if nxt_p:
-                    drive_penalty += drive_seconds(place, nxt_p) / 60.0
-            return base - 0.05 * drive_penalty
+    def drives_around(r: Candidate, gap_start: int, gap_end: int) -> tuple[int, int, int, int]:
+        """Return (start_t, end_t, drive_in_min, drive_out_min) for inserting r
+        in the gap. start_t respects open_min and the drive in from the previous
+        item (or BnB if no prev). end_t = start_t + r.duration. drive_out is
+        from r to the next item (or back to BnB if no next).
 
-        best = max(eligible, key=score_r)
-        used_restaurants.add(best.place_id)
-        # Insert at earliest feasible time within the gap
-        start_t = max(gap_start, best.open_min)
-        out.append(ScheduledItem(best, start_t, start_t + best.duration_minutes))
-        out.sort(key=lambda s: s.start_minutes)
+        Returns (-1, ...) if infeasible.
+        """
+        place = places.get(r.place_id)
+        prev = next((s for s in reversed(out) if s.end_minutes <= gap_start), None)
+        nxt = next((s for s in out if s.start_minutes >= gap_end), None)
+        prev_p = places.get(prev.candidate.place_id) if prev else bnb
+        nxt_p = places.get(nxt.candidate.place_id) if nxt else bnb
+        drive_in = drive_seconds(prev_p, place) // 60 if (prev_p and place) else 0
+        drive_out = drive_seconds(place, nxt_p) // 60 if (nxt_p and place) else 0
+        prev_end = prev.end_minutes if prev else constraints.earliest_minutes
+        nxt_start = nxt.start_minutes if nxt else constraints.latest_minutes
+        start_t = max(prev_end + drive_in, r.open_min)
+        end_t = start_t + r.duration_minutes
+        if end_t + drive_out > nxt_start:
+            return (-1, -1, drive_in, drive_out)
+        if end_t > r.open_max:
+            return (-1, -1, drive_in, drive_out)
+        return (start_t, end_t, drive_in, drive_out)
+
+    for _ in range(8):
+        gaps = _find_gaps(out, constraints.earliest_minutes, constraints.latest_minutes, min_gap=30)
+        if not gaps:
+            break
+        inserted_any = False
+        for gap_start, gap_end in gaps:
+            mid = (gap_start + gap_end) // 2
+            meal_type = _meal_type_for_clock(mid)
+
+            eligible: list[tuple[Candidate, int, int]] = []  # (r, start, end)
+            for r in restaurants:
+                if r.place_id in used_restaurants:
+                    continue
+                if r.meal_type not in (meal_type, "snack"):
+                    continue
+                if weekday not in r.valid_weekdays:
+                    continue
+                if not _zone_addition_ok(out, r.zone, constraints):
+                    continue
+                start_t, end_t, _di, _do = drives_around(r, gap_start, gap_end)
+                if start_t < 0:
+                    continue
+                eligible.append((r, start_t, end_t))
+            if not eligible:
+                continue
+
+            def score_pair(
+                item: tuple[Candidate, int, int],
+                _gs: int = gap_start,
+                _ge: int = gap_end,
+            ) -> float:
+                r, _s, _e = item
+                _ws, _we, drive_in, drive_out = drives_around(r, _gs, _ge)
+                return r.anchor_score - 0.05 * (drive_in + drive_out)
+
+            best, start_t, end_t = max(eligible, key=score_pair)
+            used_restaurants.add(best.place_id)
+            out.append(ScheduledItem(best, start_t, end_t))
+            out.sort(key=lambda s: s.start_minutes)
+            inserted_any = True
+            break
+        if not inserted_any:
+            break
 
     return out
 
@@ -660,9 +929,19 @@ def render_day(
 # ── Top-level pipeline ──────────────────────────────────────────────────
 
 
-def solve_snapshot(input_dir: Path, output_dir: Path) -> None:
+def solve_snapshot(
+    input_dir: Path,
+    output_dir: Path,
+    method: Literal["sweep", "cpsat"] = "sweep",
+) -> None:
     """Run the full solver pipeline. Reads planner.yaml + places from
-    `input_dir`; writes day yamls + copies trip.yaml + places into `output_dir`."""
+    ``input_dir``; writes day yamls into ``output_dir``.
+
+    `method` selects the stage-1 day-assignment algorithm:
+      - ``"sweep"``: Gillett-Miller polar-sweep clustering (default, mirrors
+        the user's visual map workflow — cluster by direction-from-depot).
+      - ``"cpsat"``: CP-SAT constraint optimizer with pairwise drive penalty.
+    """
     planner_path = input_dir / "planner.yaml"
     candidates, locks, constraints = load_planner(planner_path)
     places = load_places(input_dir / "places")
@@ -671,8 +950,14 @@ def solve_snapshot(input_dir: Path, output_dir: Path) -> None:
         raise RuntimeError(f"BnB place not found: {constraints.bnb_place_id}")
 
     n_d = len(constraints.active_days)
-    print(f"loaded {len(candidates)} candidates, {len(locks)} locks, {n_d} active days")
-    assignment = solve_assignment(candidates, locks, constraints, places)
+    print(
+        f"loaded {len(candidates)} candidates, {len(locks)} locks, {n_d} active days "
+        f"(method={method})"
+    )
+    if method == "sweep":
+        assignment = sweep_assignment(candidates, locks, constraints, places)
+    else:
+        assignment = solve_assignment(candidates, locks, constraints, places)
 
     day_plans: list[tuple[date_t, list[ScheduledItem]]] = []
     used_restaurants: set[str] = set()
@@ -702,13 +987,21 @@ def solve_snapshot(input_dir: Path, output_dir: Path) -> None:
 def main() -> None:
     if len(sys.argv) < 3:
         print(
-            "usage: python -m travel_planner.optimizer <input_snapshot> <output_snapshot>",
+            "usage: python -m travel_planner.optimizer <input_snapshot>"
+            " <output_snapshot> [--method sweep|cpsat]",
             file=sys.stderr,
         )
         sys.exit(2)
     in_dir = Path(sys.argv[1])
     out_dir = Path(sys.argv[2])
-    solve_snapshot(in_dir, out_dir)
+    method: Literal["sweep", "cpsat"] = "sweep"
+    if "--method" in sys.argv:
+        idx = sys.argv.index("--method")
+        if idx + 1 < len(sys.argv):
+            arg = sys.argv[idx + 1]
+            if arg in ("sweep", "cpsat"):
+                method = arg  # type: ignore[assignment]
+    solve_snapshot(in_dir, out_dir, method=method)
 
 
 if __name__ == "__main__":
