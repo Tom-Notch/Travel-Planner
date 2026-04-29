@@ -59,6 +59,10 @@ Or, simpler: open this repo in Claude Code and ask _"plan my Hawaii trip"_.
 The project-local skill at `.claude/skills/travel-planner/SKILL.md` walks the
 rest.
 
+Trip state is intentionally local: `travel-planner init` writes the real
+`trip.yaml` under `plans/snapshots/<name>/`, and `plans/` is gitignored. The
+tracked `trip.example.yaml` is only a schema/sample seed, not an active config.
+
 ## Two run modes
 
 | Mode                       | Command                       | Use case                                                                                  |
@@ -97,6 +101,20 @@ travel-planner snapshot load sample-plan-B          # switch active to plan B
 travel-planner snapshot diff plan-a plan-b               # show what differs
 ```
 
+## PDF guidebook export
+
+Create a shareable A4 PDF with reservation summaries, budget, full itinerary
+text, one full-trip route screenshot, one focused route screenshot per day, and
+Google Street View POI thumbnails when `GOOGLE_MAPS_API_KEY` is set:
+
+```bash
+travel-planner export pdf --open
+```
+
+The default output is `plans/output/pdf/<trip-id>-guide.pdf`. Use
+`--output <path>` to choose a different file, or `--no-poi-images` to skip
+Street View thumbnails.
+
 ## Agent integration
 
 The skill at `.claude/skills/travel-planner/SKILL.md` handles:
@@ -104,14 +122,16 @@ The skill at `.claude/skills/travel-planner/SKILL.md` handles:
 - _"Add Hanauma Bay to day 2 at 10am"_ — geocodes, slots, recomputes travel times
 - _"What's the gap on day 4?"_ — runs the time engine
 - _"Move Pearl Harbor to day 3 — what breaks?"_ — what-if planner
-- _"Build the PDF guidebook"_ — wraps `travel-planner build`
+- _"Build the PDF guidebook"_ — wraps `travel-planner export pdf`
 - _"Push it to my Google Calendar"_ — uses Calendar MCP
 
 ## Tech stack
 
 - **Backend:** Python 3.12 (httpx, pydantic v2, pydantic-settings, FastAPI, Typer, Rich)
 - **Frontend:** Astro 5 + React 19 + TypeScript + Tailwind v4 + shadcn/ui +
-  Google Maps JS SDK + Zustand + Framer Motion + TanStack Query + react-pdf
+  Google Maps JS SDK + Zustand + Framer Motion + TanStack Query
+- **Exports:** A4 PDF guidebooks via Playwright/Chromium, with Google Maps route
+  screenshots and optional Street View thumbnails
 - **Env management:** conda + uv
 
 ## License

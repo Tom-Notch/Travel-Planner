@@ -51,7 +51,7 @@ The hierarchy lives on disk as one YAML per day + one JSON per place. See
 │  ├─ time_engine.py — leg + gap computation (haversine fallback) │
 │  ├─ importers/     — migrate from sibling repos                 │
 │  ├─ render/        — static HTML build                          │
-│  ├─ exporters/     — PDF, ICS, Calendar push                    │
+│  ├─ exporters/     — PDF guidebook, ICS, Calendar push          │
 │  ├─ cli.py         — typer: init, build, serve, snapshot, …    │
 │  └─ server.py      — FastAPI: /api/trip, /api/days, /ws        │
 │                                                                  │
@@ -68,12 +68,13 @@ The hierarchy lives on disk as one YAML per day + one JSON per place. See
 
 Mirrors Housing-Radar's discipline: **source code in git, trip data local.**
 
-- Tracked: `travel_planner/`, `web/`, `tests/`, `docs/`, configs at root
+- Tracked: `travel_planner/`, `web/`, `tests/`, `docs/`, root examples
 - Gitignored: `plans/` (the entire trip data tree), `output/`, `web/dist/`,
-  `.claude/`, `config.yaml`, `.env`
+  `.claude/`, `.env`
 
 A fresh clone is a _codebase_. You configure your one trip and your data
-stays local.
+stays local. `trip.example.yaml` is only a tracked schema/sample seed; the real
+`trip.yaml` lives under `plans/snapshots/<name>/`.
 
 ## Design choices we deliberately picked
 
@@ -100,7 +101,7 @@ stays local.
 
 - Drag-reorder items inside a day (the data layer supports it; just need UI)
 - What-if branching surface with side-by-side timeline diff
-- PDF guidebook export with per-day map
+- More PDF templates beyond the current A4 guidebook export
 - Google Calendar push (`mcp__claude_ai_Google_Calendar__create_event`)
 - Auto-fill open gaps via Anthropic API + nearby-search
 - Real-time price refresh via Kiwi / Skiplagged / LiteAPI MCPs

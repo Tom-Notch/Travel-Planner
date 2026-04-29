@@ -14,8 +14,8 @@ Boundary contract::
                                             (loopback-only; settings.local.json never leaves disk)
 
 WebSocket /ws broadcasts a `{event: "trip_changed"}` whenever the file
-watcher detects edits under plans/active/. (v1: file watcher TODO; right now
-the frontend can refetch on demand.)
+watcher detects edits under the active snapshot in plans/snapshots/. (v1: file
+watcher TODO; right now the frontend can refetch on demand.)
 """
 
 from __future__ import annotations

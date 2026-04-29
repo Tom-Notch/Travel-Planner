@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from pathlib import Path
+from typing import Annotated
 
 import typer
 from dotenv import load_dotenv
@@ -25,8 +27,10 @@ load_dotenv()
 app = typer.Typer(name="travel-planner", help="Locally-run trip planner.")
 snapshot_app = typer.Typer(help="Manage trip plan snapshots.")
 migrate_app = typer.Typer(help="One-shot migrations from sibling repos.")
+export_app = typer.Typer(help="Export guidebooks and shareable artifacts.")
 app.add_typer(snapshot_app, name="snapshot")
 app.add_typer(migrate_app, name="migrate")
+app.add_typer(export_app, name="export")
 console = Console()
 
 
@@ -246,6 +250,56 @@ def migrate_hawaii(
     if activate in names:
         set_current_snapshot(PLANS_ROOT, activate)
         console.print(f"[green]✓[/] active snapshot is now [bold]{activate}[/]")
+
+
+@export_app.command("pdf")
+def export_pdf_command(
+    output: Annotated[
+        Path | None,
+        typer.Option(
+            "--output",
+            "-o",
+            help="PDF output path. Defaults to plans/output/pdf/<trip-id>-guide.pdf.",
+        ),
+    ] = None,
+    open_file: Annotated[
+        bool,
+        typer.Option("--open", help="Open the PDF after export."),
+    ] = False,
+    poi_images: Annotated[
+        bool,
+        typer.Option(
+            "--poi-images/--no-poi-images",
+            help=(
+                "Include Google Street View thumbnails for day POIs when "
+                "GOOGLE_MAPS_API_KEY is set."
+            ),
+        ),
+    ] = True,
+    max_poi_images_per_day: Annotated[
+        int,
+        typer.Option(
+            "--max-poi-images-per-day",
+            min=0,
+            help="Maximum POI thumbnails to include per day.",
+        ),
+    ] = 6,
+) -> None:
+    """Export the active trip as an A4 PDF guidebook with route screenshots."""
+    from travel_planner.exporters.pdf import export_pdf
+
+    snapshot_dir = active_snapshot_dir()
+    result = export_pdf(
+        snapshot_dir,
+        output_path=output,
+        settings=Settings(),
+        include_poi_images=poi_images and max_poi_images_per_day > 0,
+        max_poi_images_per_day=max_poi_images_per_day,
+    )
+    console.print(f"[green]✓[/] PDF guidebook written to {result.pdf_path}")
+    console.print(f"[dim]HTML source: {result.html_path}[/]")
+    if open_file and shutil.which("open"):
+        subprocess.run(["open", str(result.pdf_path)], check=False)  # noqa: S603, S607
 
 
 def main() -> None:

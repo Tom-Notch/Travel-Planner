@@ -1,12 +1,12 @@
 import {
   GoogleMap,
-  InfoWindowF,
   OverlayView,
   PolylineF,
   useJsApiLoader,
 } from "@react-google-maps/api";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { StreetViewPanel } from "./StreetViewPanel";
 import { decodePolyline, tuplesToPoints } from "@/lib/polyline";
 import type { Day, Item, Place, Trip } from "@/lib/types";
 import { colorForDay } from "@/lib/utils";
@@ -192,6 +192,12 @@ interface MarkerLabel {
   color: string;
 }
 
+interface SelectedPlaceContext {
+  place: Place;
+  title?: string;
+  source: "item" | "candidate";
+}
+
 export function TripMap({ trip, apiKey }: Props) {
   const { isLoaded } = useJsApiLoader({
     googleMapsApiKey: apiKey,
@@ -272,6 +278,29 @@ export function TripMap({ trip, apiKey }: Props) {
     }
     return null;
   }, [selectedItemId, trip.days, placesById]);
+
+  const selectedPlaceContext = useMemo<SelectedPlaceContext | null>(() => {
+    if (selectedItemId) {
+      for (const day of trip.days) {
+        for (const item of day.items) {
+          if (item.id !== selectedItemId) continue;
+          if (item.type === "transit" || item.type === "flight") return null;
+          const place = item.place_id ? placesById[item.place_id] : null;
+          if (place?.lat != null && place.lng != null) {
+            return { place, title: item.title, source: "item" };
+          }
+          return null;
+        }
+      }
+    }
+    if (openCandidateId) {
+      const place = placesById[openCandidateId];
+      if (place?.lat != null && place.lng != null) {
+        return { place, source: "candidate" };
+      }
+    }
+    return null;
+  }, [openCandidateId, placesById, selectedItemId, trip.days]);
 
   const { segments, markers, hasFlight } = useMemo(() => {
     const segs: RenderedSegment[] = [];
@@ -570,169 +599,170 @@ export function TripMap({ trip, apiKey }: Props) {
   }
 
   return (
-    <GoogleMap
-      mapContainerStyle={MAP_CONTAINER_STYLE}
-      center={DEFAULT_CENTER}
-      zoom={11}
-      onLoad={(m) => {
-        setMap(m);
-        const b = m.getBounds();
-        if (b) setMapBounds(b);
-      }}
-      onBoundsChanged={() => {
-        if (!map) return;
-        const b = map.getBounds();
-        if (b) setMapBounds(b);
-      }}
-      options={{
-        mapId: "DEMO_MAP_ID",
-        mapTypeControl: false,
-        streetViewControl: true,
-        fullscreenControl: false,
-        gestureHandling: "greedy",
-        isFractionalZoomEnabled: true,
-      }}
-    >
-      {candidatePins.map((p) => (
-        <OverlayView
-          key={`candidate-${p.id}`}
-          position={{ lat: p.lat!, lng: p.lng! }}
-          mapPaneName={OverlayView.OVERLAY_MOUSE_TARGET}
-          getPixelPositionOffset={(width, height) => ({
-            x: -(width / 2),
-            y: -(height / 2),
-          })}
-        >
-          <div
-            title={p.name}
-            onClick={() =>
-              setOpenCandidateId((cur) => (cur === p.id ? null : p.id))
-            }
-            style={{
-              width: 14,
-              height: 14,
-              borderRadius: "50%",
-              background: "#ffffff",
-              border: "2.5px solid rgba(100, 116, 139, 0.9)",
-              boxShadow: "0 1px 2px rgba(0,0,0,0.25)",
-              cursor: "pointer",
-              pointerEvents: "auto",
-              transition: "transform 120ms ease, border-color 120ms ease",
-            }}
-            onMouseEnter={(e) => {
-              const el = e.currentTarget;
-              el.style.transform = "scale(1.25)";
-              el.style.borderColor = "rgba(15, 23, 42, 0.95)";
-            }}
-            onMouseLeave={(e) => {
-              const el = e.currentTarget;
-              el.style.transform = "scale(1)";
-              el.style.borderColor = "rgba(100, 116, 139, 0.9)";
-            }}
-          />
-        </OverlayView>
-      ))}
-      {openCandidateId &&
-        (() => {
-          const p = trip.places[openCandidateId];
-          if (!p || p.lat == null || p.lng == null) return null;
-          const mapsHref = p.google_place_id
-            ? `https://www.google.com/maps/place/?q=place_id:${p.google_place_id}`
-            : `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`;
+    <div className="relative h-full w-full">
+      <GoogleMap
+        mapContainerStyle={MAP_CONTAINER_STYLE}
+        center={DEFAULT_CENTER}
+        zoom={11}
+        onLoad={(m) => {
+          setMap(m);
+          const b = m.getBounds();
+          if (b) setMapBounds(b);
+        }}
+        onBoundsChanged={() => {
+          if (!map) return;
+          const b = map.getBounds();
+          if (b) setMapBounds(b);
+        }}
+        options={{
+          mapId: "DEMO_MAP_ID",
+          mapTypeControl: false,
+          streetViewControl: true,
+          fullscreenControl: false,
+          gestureHandling: "greedy",
+          isFractionalZoomEnabled: true,
+        }}
+      >
+        {candidatePins.map((p) => {
+          const isOpen = openCandidateId === p.id;
           return (
-            <InfoWindowF
-              position={{ lat: p.lat, lng: p.lng }}
-              onCloseClick={() => setOpenCandidateId(null)}
-              options={{ pixelOffset: new google.maps.Size(0, -8) }}
+            <OverlayView
+              key={`candidate-${p.id}`}
+              position={{ lat: p.lat!, lng: p.lng! }}
+              mapPaneName={OverlayView.OVERLAY_MOUSE_TARGET}
+              getPixelPositionOffset={(width, height) => ({
+                x: -(width / 2),
+                y: -(height / 2),
+              })}
             >
               <div
+                title={p.name}
+                onClick={() => {
+                  setSelectedItem(null);
+                  setOpenCandidateId((cur) => (cur === p.id ? null : p.id));
+                }}
                 style={{
-                  maxWidth: 280,
+                  width: isOpen ? 18 : 14,
+                  height: isOpen ? 18 : 14,
+                  borderRadius: "50%",
+                  background: "#ffffff",
+                  border: `2.5px solid ${
+                    isOpen
+                      ? "rgba(37, 99, 235, 0.95)"
+                      : "rgba(100, 116, 139, 0.9)"
+                  }`,
+                  boxShadow: "0 1px 2px rgba(0,0,0,0.25)",
+                  cursor: "pointer",
+                  pointerEvents: "auto",
+                  transition:
+                    "transform 120ms ease, border-color 120ms ease, width 120ms ease, height 120ms ease",
+                }}
+                onMouseEnter={(e) => {
+                  const el = e.currentTarget;
+                  el.style.transform = "scale(1.25)";
+                  el.style.borderColor = "rgba(15, 23, 42, 0.95)";
+                }}
+                onMouseLeave={(e) => {
+                  const el = e.currentTarget;
+                  el.style.transform = "scale(1)";
+                  el.style.borderColor = isOpen
+                    ? "rgba(37, 99, 235, 0.95)"
+                    : "rgba(100, 116, 139, 0.9)";
+                }}
+              />
+            </OverlayView>
+          );
+        })}
+        {clusteredMarkers.map((m, i) => {
+          const focusedMember =
+            m.members.find((x) => x.itemId === selectedItemId) ??
+            m.members.find((x) => x.itemId === hoveredItemId);
+          const displaySeq = focusedMember?.seq ?? m.smallestSeq;
+          const tooltip = m.members
+            .map((x) => `${x.seq}. ${x.title}`)
+            .join("\n");
+          const size = m.selected ? 28 : 22;
+          return (
+            <OverlayView
+              key={`marker-${m.itemId}-${i}`}
+              position={{ lat: m.place.lat!, lng: m.place.lng! }}
+              mapPaneName={OverlayView.OVERLAY_MOUSE_TARGET}
+              getPixelPositionOffset={(width, height) => ({
+                x: -(width / 2),
+                y: -(height / 2),
+              })}
+            >
+              <div
+                title={`${m.place.name}\n${tooltip}`}
+                onClick={() => {
+                  const target = focusedMember ?? m.members[0];
+                  setOpenCandidateId(null);
+                  setSelectedItem(target.itemId);
+                }}
+                style={{
+                  width: size,
+                  height: size,
+                  borderRadius: "50%",
+                  background: m.color,
+                  border: "2px solid #ffffff",
+                  boxShadow: "0 1px 3px rgba(0,0,0,0.35)",
+                  color: "#ffffff",
+                  fontWeight: 700,
+                  fontSize: m.selected ? 13 : 11,
+                  lineHeight: 1,
                   fontFamily:
                     "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
-                  color: "#0f172a",
-                  fontSize: 13,
-                  lineHeight: 1.4,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  cursor: "pointer",
+                  pointerEvents: "auto",
+                  userSelect: "none",
+                  fontVariantNumeric: "tabular-nums",
                 }}
               >
-                <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 4 }}>
-                  {p.name}
-                </div>
-                {p.address && (
-                  <div style={{ color: "#475569", marginBottom: 6 }}>
-                    {p.address}
-                  </div>
-                )}
-                {p.rating != null && (
-                  <div
-                    style={{
-                      color: "#92400e",
-                      fontWeight: 600,
-                      marginBottom: 6,
-                    }}
-                  >
-                    ★ {p.rating.toFixed(1)}
-                    {p.user_ratings_total != null && (
-                      <span
-                        style={{
-                          color: "#64748b",
-                          fontWeight: 400,
-                          marginLeft: 6,
-                        }}
-                      >
-                        ({p.user_ratings_total.toLocaleString()})
-                      </span>
-                    )}
-                  </div>
-                )}
-                {p.opening_hours && p.opening_hours.length > 0 && (
-                  <div
-                    style={{ color: "#475569", fontSize: 12, marginBottom: 6 }}
-                  >
-                    {p.opening_hours.slice(0, 2).join(" · ")}
-                    {p.opening_hours.length > 2 && " …"}
-                  </div>
-                )}
-                {p.notes && (
-                  <div
-                    style={{
-                      color: "#334155",
-                      fontSize: 12,
-                      marginBottom: 6,
-                      maxHeight: 88,
-                      overflow: "auto",
-                    }}
-                  >
-                    {p.notes}
-                  </div>
-                )}
-                <a
-                  href={mapsHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{
-                    color: "#2563eb",
-                    fontSize: 12,
-                    textDecoration: "underline",
-                  }}
-                >
-                  Open in Google Maps →
-                </a>
+                {displaySeq}
               </div>
-            </InfoWindowF>
+            </OverlayView>
           );
-        })()}
-      {clusteredMarkers.map((m, i) => {
-        const focusedMember =
-          m.members.find((x) => x.itemId === selectedItemId) ??
-          m.members.find((x) => x.itemId === hoveredItemId);
-        const displaySeq = focusedMember?.seq ?? m.smallestSeq;
-        const tooltip = m.members.map((x) => `${x.seq}. ${x.title}`).join("\n");
-        const size = m.selected ? 28 : 22;
-        return (
+        })}
+        {segments.map((s, i) => (
+          <PolylineF
+            key={`${s.itemId}-${i}`}
+            path={s.path}
+            options={{
+              strokeColor: s.color,
+              strokeOpacity: s.isFlight ? 0.7 : 0.95,
+              strokeWeight: s.isFlight ? 7 : 9,
+              geodesic: s.isFlight,
+            }}
+            onLoad={(line) => {
+              line.setOptions({
+                icons: [
+                  {
+                    icon: {
+                      path: "M -2,1.5 L 0,-2 L 2,1.5",
+                      strokeColor: "#ffffff",
+                      strokeOpacity: 1,
+                      strokeWeight: 1.6,
+                      scale: 1,
+                    },
+                    offset: "0px",
+                    repeat: s.isFlight ? "30px" : "16px",
+                  },
+                ],
+              });
+              polylineRefs.current.set(s.itemId, line);
+            }}
+            onUnmount={() => {
+              polylineRefs.current.delete(s.itemId);
+            }}
+          />
+        ))}
+        {segmentLabels.map((label) => (
           <OverlayView
-            key={`marker-${m.itemId}-${i}`}
-            position={{ lat: m.place.lat!, lng: m.place.lng! }}
+            key={`seglabel-${label.itemId}`}
+            position={label.position}
             mapPaneName={OverlayView.OVERLAY_MOUSE_TARGET}
             getPixelPositionOffset={(width, height) => ({
               x: -(width / 2),
@@ -740,119 +770,58 @@ export function TripMap({ trip, apiKey }: Props) {
             })}
           >
             <div
-              title={`${m.place.name}\n${tooltip}`}
-              onClick={() => {
-                const target = focusedMember ?? m.members[0];
-                setSelectedItem(target.itemId);
-              }}
+              onClick={() => setSelectedItem(label.itemId)}
+              className="px-1.5 py-0.5 rounded-full text-[10px] font-medium tabular-nums shadow-sm cursor-pointer pointer-events-auto whitespace-nowrap select-none"
               style={{
-                width: size,
-                height: size,
-                borderRadius: "50%",
-                background: m.color,
-                border: "2px solid #ffffff",
-                boxShadow: "0 1px 3px rgba(0,0,0,0.35)",
-                color: "#ffffff",
-                fontWeight: 700,
-                fontSize: m.selected ? 13 : 11,
-                lineHeight: 1,
-                fontFamily:
-                  "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                cursor: "pointer",
-                pointerEvents: "auto",
-                userSelect: "none",
-                fontVariantNumeric: "tabular-nums",
+                background: "rgba(255,255,255,0.94)",
+                color: label.color,
+                border: `1px solid ${label.color}`,
+                transition: "transform 120ms ease",
               }}
             >
-              {displaySeq}
+              {label.isFlight ? "✈ " : "🚗 "}
+              {label.text}
             </div>
           </OverlayView>
-        );
-      })}
-      {segments.map((s, i) => (
-        <PolylineF
-          key={`${s.itemId}-${i}`}
-          path={s.path}
-          options={{
-            strokeColor: s.color,
-            strokeOpacity: s.isFlight ? 0.7 : 0.95,
-            strokeWeight: s.isFlight ? 7 : 9,
-            geodesic: s.isFlight,
-          }}
-          onLoad={(line) => {
-            line.setOptions({
-              icons: [
-                {
-                  icon: {
-                    path: "M -2,1.5 L 0,-2 L 2,1.5",
-                    strokeColor: "#ffffff",
-                    strokeOpacity: 1,
-                    strokeWeight: 1.6,
-                    scale: 1,
-                  },
-                  offset: "0px",
-                  repeat: s.isFlight ? "30px" : "16px",
-                },
-              ],
-            });
-            polylineRefs.current.set(s.itemId, line);
-          }}
-          onUnmount={() => {
-            polylineRefs.current.delete(s.itemId);
+        ))}
+        {markerLabels.map((label) => (
+          <OverlayView
+            key={`marklabel-${label.itemId}`}
+            position={label.position}
+            mapPaneName={OverlayView.OVERLAY_MOUSE_TARGET}
+            getPixelPositionOffset={(width) => ({
+              x: -(width / 2),
+              y: 14,
+            })}
+          >
+            <div
+              onClick={() => setSelectedItem(label.itemId)}
+              className="px-1.5 py-0.5 rounded text-[10px] font-medium tabular-nums shadow-sm cursor-pointer pointer-events-auto whitespace-nowrap select-none"
+              style={{
+                background: "rgba(255,255,255,0.94)",
+                color: "#1f2937",
+                border: `1px solid ${label.color}`,
+              }}
+            >
+              {label.text}
+            </div>
+          </OverlayView>
+        ))}
+      </GoogleMap>
+      {selectedPlaceContext && (
+        <StreetViewPanel
+          place={selectedPlaceContext.place}
+          title={selectedPlaceContext.title}
+          apiKey={apiKey}
+          onClose={() => {
+            if (selectedPlaceContext.source === "candidate") {
+              setOpenCandidateId(null);
+            } else {
+              setSelectedItem(null);
+            }
           }}
         />
-      ))}
-      {segmentLabels.map((label) => (
-        <OverlayView
-          key={`seglabel-${label.itemId}`}
-          position={label.position}
-          mapPaneName={OverlayView.OVERLAY_MOUSE_TARGET}
-          getPixelPositionOffset={(width, height) => ({
-            x: -(width / 2),
-            y: -(height / 2),
-          })}
-        >
-          <div
-            onClick={() => setSelectedItem(label.itemId)}
-            className="px-1.5 py-0.5 rounded-full text-[10px] font-medium tabular-nums shadow-sm cursor-pointer pointer-events-auto whitespace-nowrap select-none"
-            style={{
-              background: "rgba(255,255,255,0.94)",
-              color: label.color,
-              border: `1px solid ${label.color}`,
-              transition: "transform 120ms ease",
-            }}
-          >
-            {label.isFlight ? "✈ " : "🚗 "}
-            {label.text}
-          </div>
-        </OverlayView>
-      ))}
-      {markerLabels.map((label) => (
-        <OverlayView
-          key={`marklabel-${label.itemId}`}
-          position={label.position}
-          mapPaneName={OverlayView.OVERLAY_MOUSE_TARGET}
-          getPixelPositionOffset={(width) => ({
-            x: -(width / 2),
-            y: 14,
-          })}
-        >
-          <div
-            onClick={() => setSelectedItem(label.itemId)}
-            className="px-1.5 py-0.5 rounded text-[10px] font-medium tabular-nums shadow-sm cursor-pointer pointer-events-auto whitespace-nowrap select-none"
-            style={{
-              background: "rgba(255,255,255,0.94)",
-              color: "#1f2937",
-              border: `1px solid ${label.color}`,
-            }}
-          >
-            {label.text}
-          </div>
-        </OverlayView>
-      ))}
-    </GoogleMap>
+      )}
+    </div>
   );
 }

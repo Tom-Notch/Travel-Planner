@@ -19,8 +19,9 @@ state and (if it exists) just points back here.
 Activate the `.claude/skills/travel-planner` skill. It walks them through:
 
 1. `cp .env.example .env` if needed; ask which keys they have.
-1. If `plans/active/trip.yaml` doesn't exist → 5-question setup, OR offer
-   `travel-planner snapshot load sample-plan-A` if any snapshot exists.
+1. If `plans/current.yaml` doesn't point at an existing snapshot → 5-question
+   setup, OR offer `travel-planner snapshot load sample-plan-A` if any
+   snapshot exists.
 1. If active trip exists → start the server and open the UI.
 
 ## Python environment
@@ -43,12 +44,13 @@ travel-planner snapshot save <name>          # snapshot active state
 travel-planner snapshot load <name>          # switch active to snapshot
 travel-planner snapshot list                 # list snapshots
 travel-planner snapshot diff <a> <b>         # show what differs
+ travel-planner export pdf [--open]           # A4 PDF guidebook with route maps
 travel-planner version
 ```
 
 ## Hooks (live in `.claude/settings.json`)
 
-- **PostToolUse on Edit/Write of `plans/active/**/_.yaml,_.md`\*\*: recompute
+- **PostToolUse on Edit/Write of `plans/snapshots/**/_.yaml,_.md`\*\*: recompute
   travel times, regenerate static build artifacts, broadcast over WebSocket.
 - **Stop**: print session diff summary ("added 3 places to day 2; day 4 still
   has 2.5h gap 14:00-16:30").
@@ -90,6 +92,11 @@ When the user says _"plan my trip"_ / _"add Hanauma Bay to day 2"_ / _"what's th
 
 1. For static export: `travel-planner build --open` produces a single
    `plans/output/` folder you can email or take offline.
+
+1. For PDF export: `travel-planner export pdf --open` writes
+   `plans/output/pdf/<trip-id>-guide.pdf`. It uses Google Maps screenshots for
+   the overview and each day when `GOOGLE_MAPS_API_KEY` is set, plus optional
+   Street View POI thumbnails.
 
 ### Edit phase (the killer feature)
 
