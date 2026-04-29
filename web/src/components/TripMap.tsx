@@ -1,5 +1,6 @@
 import {
   GoogleMap,
+  InfoWindowF,
   OverlayView,
   PolylineF,
   useJsApiLoader,
@@ -202,6 +203,7 @@ export function TripMap({ trip, apiKey }: Props) {
   const [mapBounds, setMapBounds] = useState<google.maps.LatLngBounds | null>(
     null,
   );
+  const [openCandidateId, setOpenCandidateId] = useState<string | null>(null);
   const flyHandleRef = useRef<number | null>(null);
   const polylineRefs = useRef<Map<string, google.maps.Polyline>>(new Map());
 
@@ -603,19 +605,123 @@ export function TripMap({ trip, apiKey }: Props) {
         >
           <div
             title={p.name}
+            onClick={() =>
+              setOpenCandidateId((cur) => (cur === p.id ? null : p.id))
+            }
             style={{
               width: 14,
               height: 14,
               borderRadius: "50%",
-              background: "rgba(75, 85, 99, 0.85)",
-              border: "2px solid #ffffff",
-              boxShadow: "0 1px 3px rgba(0,0,0,0.35)",
+              background: "#ffffff",
+              border: "2.5px solid rgba(100, 116, 139, 0.9)",
+              boxShadow: "0 1px 2px rgba(0,0,0,0.25)",
               cursor: "pointer",
               pointerEvents: "auto",
+              transition: "transform 120ms ease, border-color 120ms ease",
+            }}
+            onMouseEnter={(e) => {
+              const el = e.currentTarget;
+              el.style.transform = "scale(1.25)";
+              el.style.borderColor = "rgba(15, 23, 42, 0.95)";
+            }}
+            onMouseLeave={(e) => {
+              const el = e.currentTarget;
+              el.style.transform = "scale(1)";
+              el.style.borderColor = "rgba(100, 116, 139, 0.9)";
             }}
           />
         </OverlayView>
       ))}
+      {openCandidateId &&
+        (() => {
+          const p = trip.places[openCandidateId];
+          if (!p || p.lat == null || p.lng == null) return null;
+          const mapsHref = p.google_place_id
+            ? `https://www.google.com/maps/place/?q=place_id:${p.google_place_id}`
+            : `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`;
+          return (
+            <InfoWindowF
+              position={{ lat: p.lat, lng: p.lng }}
+              onCloseClick={() => setOpenCandidateId(null)}
+              options={{ pixelOffset: new google.maps.Size(0, -8) }}
+            >
+              <div
+                style={{
+                  maxWidth: 280,
+                  fontFamily:
+                    "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
+                  color: "#0f172a",
+                  fontSize: 13,
+                  lineHeight: 1.4,
+                }}
+              >
+                <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 4 }}>
+                  {p.name}
+                </div>
+                {p.address && (
+                  <div style={{ color: "#475569", marginBottom: 6 }}>
+                    {p.address}
+                  </div>
+                )}
+                {p.rating != null && (
+                  <div
+                    style={{
+                      color: "#92400e",
+                      fontWeight: 600,
+                      marginBottom: 6,
+                    }}
+                  >
+                    ★ {p.rating.toFixed(1)}
+                    {p.user_ratings_total != null && (
+                      <span
+                        style={{
+                          color: "#64748b",
+                          fontWeight: 400,
+                          marginLeft: 6,
+                        }}
+                      >
+                        ({p.user_ratings_total.toLocaleString()})
+                      </span>
+                    )}
+                  </div>
+                )}
+                {p.opening_hours && p.opening_hours.length > 0 && (
+                  <div
+                    style={{ color: "#475569", fontSize: 12, marginBottom: 6 }}
+                  >
+                    {p.opening_hours.slice(0, 2).join(" · ")}
+                    {p.opening_hours.length > 2 && " …"}
+                  </div>
+                )}
+                {p.notes && (
+                  <div
+                    style={{
+                      color: "#334155",
+                      fontSize: 12,
+                      marginBottom: 6,
+                      maxHeight: 88,
+                      overflow: "auto",
+                    }}
+                  >
+                    {p.notes}
+                  </div>
+                )}
+                <a
+                  href={mapsHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{
+                    color: "#2563eb",
+                    fontSize: 12,
+                    textDecoration: "underline",
+                  }}
+                >
+                  Open in Google Maps →
+                </a>
+              </div>
+            </InfoWindowF>
+          );
+        })()}
       {clusteredMarkers.map((m, i) => {
         const focusedMember =
           m.members.find((x) => x.itemId === selectedItemId) ??
