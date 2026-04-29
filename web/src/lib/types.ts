@@ -63,10 +63,27 @@ export interface Place {
   photos?: string[];
   place_url?: string | null;
   street_view_url?: string | null;
+  location_preview?: LocationPreview | null;
   opening_hours?: string[];
   timezone?: string | null;
   cached_at?: string | null;
   notes?: string;
+}
+
+export interface LocationPreview {
+  kind:
+    | "street_view_exact"
+    | "place_photo"
+    | "street_view_nearest"
+    | "unavailable";
+  image_url?: string | null;
+  click_url?: string | null;
+  message?: string | null;
+  resolved_lat?: number | null;
+  resolved_lng?: number | null;
+  distance_meters?: number | null;
+  attribution?: string[];
+  is_fallback?: boolean;
 }
 
 export interface TimeWindow {

@@ -771,7 +771,7 @@ export function TripMap({ trip, apiKey }: Props) {
           >
             <div
               onClick={() => setSelectedItem(label.itemId)}
-              className="px-1.5 py-0.5 rounded-full text-[10px] font-medium tabular-nums shadow-sm cursor-pointer pointer-events-auto whitespace-nowrap select-none"
+              className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] font-medium leading-none tabular-nums shadow-sm cursor-pointer pointer-events-auto whitespace-nowrap select-none"
               style={{
                 background: "rgba(255,255,255,0.94)",
                 color: label.color,
@@ -796,7 +796,7 @@ export function TripMap({ trip, apiKey }: Props) {
           >
             <div
               onClick={() => setSelectedItem(label.itemId)}
-              className="px-1.5 py-0.5 rounded text-[10px] font-medium tabular-nums shadow-sm cursor-pointer pointer-events-auto whitespace-nowrap select-none"
+              className="inline-flex items-center rounded px-2 py-1 text-[10px] font-medium leading-none tabular-nums shadow-sm cursor-pointer pointer-events-auto whitespace-nowrap select-none"
               style={{
                 background: "rgba(255,255,255,0.94)",
                 color: "#1f2937",

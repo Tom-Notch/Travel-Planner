@@ -57,7 +57,7 @@ def build_static(snapshot_dir: Path, output_dir: Path) -> None:
 _FALLBACK_INDEX = """<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<title>Travel-Planner — data ready</title>
+<title>Travel Planner — data ready</title>
 <style>
   body {
     font-family: -apple-system, system-ui, sans-serif;
@@ -68,7 +68,7 @@ _FALLBACK_INDEX = """<!doctype html>
   }
   pre { background: #f4f4f4; padding: 1rem; border-radius: 6px; overflow-x: auto; }
 </style>
-<h1>Travel-Planner</h1>
+<h1>Travel Planner</h1>
 <p>Trip data is built and available at <a href="data/trip.json">data/trip.json</a>.</p>
 <p>To get the polished UI, build the frontend once:</p>
 <pre><code>cd web && npm install && npm run build

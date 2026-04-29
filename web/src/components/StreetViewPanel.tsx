@@ -1,12 +1,13 @@
 import { ExternalLink, ImageOff, MapPin, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
+import { api } from "@/lib/api";
 import {
   googleMapsPlaceUrl,
   streetViewClickUrl,
   streetViewStaticUrl,
 } from "@/lib/street-view";
-import type { Place } from "@/lib/types";
+import type { LocationPreview, Place } from "@/lib/types";
 
 interface StreetViewPanelProps {
   place: Place;
@@ -21,27 +22,69 @@ export function StreetViewPanel({
   apiKey,
   onClose,
 }: StreetViewPanelProps) {
-  const [imageFailed, setImageFailed] = useState(false);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const [preview, setPreview] = useState<LocationPreview | null>(null);
   const point =
     place.lat != null && place.lng != null
       ? { lat: place.lat, lng: place.lng }
       : null;
 
-  const staticUrl = useMemo(() => {
-    if (place.lat == null || place.lng == null || !apiKey || imageFailed) {
-      return null;
-    }
-    return streetViewStaticUrl({ lat: place.lat, lng: place.lng }, apiKey);
-  }, [apiKey, imageFailed, place.lat, place.lng]);
-
-  const streetUrl = point
-    ? (place.street_view_url ?? streetViewClickUrl(point))
-    : null;
-  const mapsUrl = googleMapsPlaceUrl(place);
-
   useEffect(() => {
-    setImageFailed(false);
-  }, [place.id, place.lat, place.lng, apiKey]);
+    let cancelled = false;
+    setPreview(null);
+    setFailedSrc(null);
+    void api
+      .placePreview(place.id)
+      .then((data) => {
+        if (!cancelled) setPreview(data);
+      })
+      .catch(() => {
+        if (!cancelled) setPreview(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [place.id]);
+
+  const staticUrl = useMemo(() => {
+    const previewImage = preview?.image_url ?? null;
+    const previewResolved =
+      preview?.resolved_lat != null && preview?.resolved_lng != null
+        ? { lat: preview.resolved_lat, lng: preview.resolved_lng }
+        : null;
+    const exactPoint = point;
+
+    if (previewImage && failedSrc !== previewImage) {
+      return previewImage;
+    }
+    if (previewResolved && apiKey) {
+      const fallback = streetViewStaticUrl(previewResolved, apiKey);
+      if (failedSrc !== fallback) return fallback;
+    }
+    if (exactPoint && apiKey) {
+      const fallback = streetViewStaticUrl(exactPoint, apiKey);
+      if (failedSrc !== fallback) return fallback;
+    }
+    return null;
+  }, [
+    apiKey,
+    failedSrc,
+    point,
+    preview?.image_url,
+    preview?.resolved_lat,
+    preview?.resolved_lng,
+  ]);
+
+  const streetUrl =
+    preview?.click_url ??
+    (point ? (place.street_view_url ?? streetViewClickUrl(point)) : null);
+  const mapsUrl = googleMapsPlaceUrl(place);
+  const previewLabel =
+    preview?.kind === "place_photo"
+      ? "Place photo"
+      : preview?.kind === "street_view_nearest"
+        ? "Nearest Street View"
+        : "Street View";
 
   if (!point || !streetUrl) return null;
 
@@ -56,18 +99,18 @@ export function StreetViewPanel({
             src={staticUrl}
             alt={`Street View for ${place.name}`}
             className="h-full w-full object-cover"
-            onError={() => setImageFailed(true)}
+            onError={() => setFailedSrc(staticUrl)}
           />
         ) : (
           <div className="flex h-full items-center justify-center px-6 text-center text-sm text-zinc-500 dark:text-zinc-400">
             <div>
               <ImageOff className="mx-auto mb-2 size-5" aria-hidden="true" />
-              Street View preview unavailable
+              Preview unavailable
             </div>
           </div>
         )}
         <div className="absolute left-3 top-3 rounded-full bg-white/90 px-2 py-0.5 text-xs font-medium text-zinc-900 shadow-sm">
-          Street View
+          {previewLabel}
         </div>
         <button
           type="button"
@@ -119,6 +162,11 @@ export function StreetViewPanel({
             </a>
           )}
         </div>
+        {preview?.message && (
+          <div className="mt-2 text-xs leading-5 text-zinc-500 dark:text-zinc-400">
+            {preview.message}
+          </div>
+        )}
       </div>
     </aside>
   );

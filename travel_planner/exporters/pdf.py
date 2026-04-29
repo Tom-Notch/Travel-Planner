@@ -21,9 +21,10 @@ from urllib.parse import urlencode
 import httpx
 from jinja2 import Environment
 
-from travel_planner.config import OUTPUT_DIR, Settings
+from travel_planner.config import CACHE_DIR, OUTPUT_DIR, Settings
 from travel_planner.models import Day, Item, ItemType, Place, Reservation, Trip
 from travel_planner.storage import load_trip
+from travel_planner.street_view import LocationPreviewResolver
 
 DAY_COLORS = [
     "#2563eb",
@@ -57,6 +58,7 @@ class MapMarkerSpec:
     label: str
     color: str
     title: str
+    duration_minutes: int | None = None
     scale: int = 11
 
 
@@ -67,6 +69,7 @@ class MapPathSpec:
     points: list[dict[str, float]] | None = None
     geodesic: bool = False
     weight: int = 5
+    duration_minutes: int | None = None
 
 
 @dataclass(frozen=True)
@@ -97,8 +100,20 @@ def export_pdf(
     maps_dir = assets_dir / "maps"
     poi_dir = assets_dir / "poi"
     export_root.mkdir(parents=True, exist_ok=True)
+    if maps_dir.exists():
+        shutil.rmtree(maps_dir)
+    if poi_dir.exists():
+        shutil.rmtree(poi_dir)
+    preview_cache = CACHE_DIR / "location_preview.json"
+    if preview_cache.exists():
+        preview_cache.unlink()
     maps_dir.mkdir(parents=True, exist_ok=True)
     poi_dir.mkdir(parents=True, exist_ok=True)
+    preview_resolver = (
+        LocationPreviewResolver(settings.GOOGLE_MAPS_API_KEY)
+        if settings.GOOGLE_MAPS_API_KEY
+        else None
+    )
 
     slug = _slugify(trip.metadata.id or trip.metadata.title)
     pdf_path = output_path or export_root / f"{slug}-guide.pdf"
@@ -117,10 +132,10 @@ def export_pdf(
             trip,
             poi_dir,
             export_root,
-            settings.GOOGLE_MAPS_API_KEY,
+            preview_resolver,
             max_per_day=max_poi_images_per_day,
         )
-        if include_poi_images and settings.GOOGLE_MAPS_API_KEY
+        if include_poi_images and preview_resolver is not None
         else {}
     )
 
@@ -130,6 +145,7 @@ def export_pdf(
         poi_images=poi_images,
         maps_enabled=bool(settings.GOOGLE_MAPS_API_KEY),
         paper_size=paper_size,
+        preview_resolver=preview_resolver,
     )
     html_path.write_text(_render_html(context), encoding="utf-8")
 
@@ -232,6 +248,7 @@ def _map_elements_for_day(
                 label=str(stop_seq) if day_number == 0 else f"{day_number}.{stop_seq}",
                 color=color,
                 title=f"{stop_seq}. {item.title}",
+                duration_minutes=_item_duration_minutes(item),
             )
         )
 
@@ -249,6 +266,7 @@ def _path_for_item(
             encoded_polyline=item.polyline,
             geodesic=item.type == ItemType.FLIGHT,
             weight=4 if item.type == ItemType.FLIGHT else 5,
+            duration_minutes=_item_duration_minutes(item),
         )
     if item.waypoints and len(item.waypoints) >= 2:
         return MapPathSpec(
@@ -256,6 +274,7 @@ def _path_for_item(
             points=[{"lat": lat, "lng": lng} for lat, lng in item.waypoints],
             geodesic=item.type == ItemType.FLIGHT,
             weight=4 if item.type == ItemType.FLIGHT else 5,
+            duration_minutes=_item_duration_minutes(item),
         )
     if item.from_place_id and item.to_place_id:
         start = places.get(item.from_place_id)
@@ -277,6 +296,7 @@ def _path_for_item(
             ],
             geodesic=item.type == ItemType.FLIGHT,
             weight=4 if item.type == ItemType.FLIGHT else 5,
+            duration_minutes=_item_duration_minutes(item),
         )
     return None
 
@@ -285,12 +305,12 @@ def _fetch_poi_images(
     trip: Trip,
     poi_dir: Path,
     export_root: Path,
-    google_maps_key: str,
+    preview_resolver: LocationPreviewResolver | None,
     *,
     max_per_day: int,
 ) -> dict[str, str]:
     images: dict[str, str] = {}
-    if not google_maps_key:
+    if preview_resolver is None:
         return images
 
     with httpx.Client(timeout=20.0, follow_redirects=True) as client:
@@ -299,19 +319,14 @@ def _fetch_poi_images(
                 place = trip.places.get(place_id)
                 if place is None or place.lat is None or place.lng is None:
                     continue
+                preview = preview_resolver.resolve(place)
+                if preview is None or not preview.image_url:
+                    continue
                 key = f"{day.date.isoformat()}:{place.id}"
                 out = poi_dir / f"{day.date.isoformat()}-{_slugify(place.id)}.jpg"
                 if not out.exists():
-                    url = "https://maps.googleapis.com/maps/api/streetview"
-                    params = {
-                        "size": "640x360",
-                        "location": f"{place.lat},{place.lng}",
-                        "fov": "90",
-                        "source": "outdoor",
-                        "key": google_maps_key,
-                    }
                     try:
-                        resp = client.get(url, params=params)
+                        resp = client.get(preview.image_url)
                     except httpx.HTTPError:
                         continue
                     if resp.status_code != 200:
@@ -343,6 +358,7 @@ def _build_html_context(
     poi_images: dict[str, str],
     maps_enabled: bool,
     paper_size: str,
+    preview_resolver: LocationPreviewResolver | None = None,
 ) -> dict[str, Any]:
     days = []
     for day in trip.days:
@@ -356,7 +372,12 @@ def _build_html_context(
                 "notes": day.notes,
                 "map_image": map_lookup.get(day_id),
                 "entries": [_item_context(item, trip.places) for item in day.items],
-                "poi_images": _poi_image_context(day, trip.places, poi_images),
+                "poi_images": _poi_image_context(
+                    day,
+                    trip.places,
+                    poi_images,
+                    preview_resolver,
+                ),
             }
         )
 
@@ -370,7 +391,7 @@ def _build_html_context(
         "paper_size": paper_size,
         "days": days,
         "reservations": _reservation_groups(trip.reservations),
-        "place_directory": _place_directory(trip),
+        "place_directory": _place_directory(trip, preview_resolver),
         "budget_total": _format_money(trip.budget.total_ceiling_usd),
         "generated_at": date.today().isoformat(),
     }
@@ -411,6 +432,7 @@ def _poi_image_context(
     day: Day,
     places: dict[str, Place],
     poi_images: dict[str, str],
+    preview_resolver: LocationPreviewResolver | None,
 ) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for place_id in _day_visual_place_ids(day):
@@ -419,12 +441,20 @@ def _poi_image_context(
             continue
         image = poi_images.get(f"{day.date.isoformat()}:{place.id}")
         if image:
+            lookup = preview_resolver.resolve(place) if preview_resolver is not None else None
             out.append(
                 {
                     "name": place.name,
                     "address": place.address,
                     "image": image,
-                    "street_view_url": _street_view_click_url(place),
+                    "street_view_url": (
+                        lookup.click_url
+                        if lookup and lookup.click_url
+                        else _street_view_click_url(place)
+                    ),
+                    "street_view_note": lookup.message if lookup else None,
+                    "kind": lookup.kind if lookup else None,
+                    "kind_label": _preview_kind_label(lookup.kind) if lookup else None,
                 }
             )
     return out
@@ -449,7 +479,10 @@ def _reservation_groups(reservations: list[Reservation]) -> list[dict[str, Any]]
     ]
 
 
-def _place_directory(trip: Trip) -> list[dict[str, Any]]:
+def _place_directory(
+    trip: Trip,
+    preview_resolver: LocationPreviewResolver | None,
+) -> list[dict[str, Any]]:
     used_ids = {
         item.place_id
         for day in trip.days
@@ -458,17 +491,27 @@ def _place_directory(trip: Trip) -> list[dict[str, Any]]:
     }
     places = [trip.places[pid] for pid in used_ids if pid in trip.places]
     places.sort(key=lambda p: p.name.lower())
-    return [
-        {
-            "name": p.name,
-            "address": p.address,
-            "rating": p.rating,
-            "notes": p.notes,
-            "maps_url": _google_maps_url(p),
-            "street_view_url": _street_view_click_url(p),
-        }
-        for p in places
-    ]
+    out: list[dict[str, Any]] = []
+    for p in places:
+        preview = preview_resolver.resolve(p) if preview_resolver is not None else None
+        out.append(
+            {
+                "name": p.name,
+                "address": p.address,
+                "rating": p.rating,
+                "notes": p.notes,
+                "maps_url": _google_maps_url(p),
+                "street_view_url": (
+                    preview.click_url
+                    if preview and preview.click_url
+                    else _street_view_click_url(p)
+                ),
+                "street_view_note": preview.message if preview else None,
+                "kind": preview.kind if preview else None,
+                "kind_label": _preview_kind_label(preview.kind) if preview else None,
+            }
+        )
+    return out
 
 
 def _render_html(context: dict[str, Any]) -> str:
@@ -522,6 +565,18 @@ def _format_cost(total: float | None, per_person: float | None) -> str:
     return ""
 
 
+def _item_duration_minutes(item: Item) -> int | None:
+    if item.duration_seconds and item.duration_seconds > 0:
+        return round(item.duration_seconds / 60)
+    if (
+        item.time_window
+        and item.time_window.duration_minutes
+        and item.time_window.duration_minutes > 0
+    ):
+        return item.time_window.duration_minutes
+    return None
+
+
 def _google_maps_url(place: Place) -> str | None:
     if place.place_url:
         return place.place_url
@@ -555,11 +610,21 @@ def _slugify(value: str) -> str:
     return slug or "trip"
 
 
+def _preview_kind_label(kind: str | None) -> str | None:
+    if kind == "street_view_exact":
+        return "Street View"
+    if kind == "street_view_nearest":
+        return "Nearest Street View"
+    if kind == "place_photo":
+        return "Place Photo"
+    return None
+
+
 _HTML_TEMPLATE = """<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>{{ trip.metadata.title }} - Travel-Planner</title>
+  <title>{{ trip.metadata.title }} - Travel Planner</title>
   <style>
     @page { size: {{ paper_size }}; margin: 18mm; }
     * { box-sizing: border-box; }
@@ -661,8 +726,27 @@ _HTML_TEMPLATE = """<!doctype html>
       border-radius: 8px;
       overflow: hidden;
       break-inside: avoid;
+      background: #ffffff;
+    }
+    .poi-media {
+      position: relative;
     }
     .poi-card img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; }
+    .poi-badge {
+      position: absolute;
+      top: 6px;
+      left: 6px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.72);
+      border: 1px solid rgba(203, 213, 225, 0.62);
+      color: rgba(15, 23, 42, 0.88);
+      font-size: 7px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.1);
+    }
     .poi-card div { padding: 8px; font-size: 11px; }
     .budget-table {
       width: 100%;
@@ -683,7 +767,7 @@ _HTML_TEMPLATE = """<!doctype html>
 </head>
 <body>
   <section class="cover">
-    <div class="label">Travel-Planner Guidebook</div>
+    <div class="label">Travel Planner Guidebook</div>
     <h1>{{ trip.metadata.title }}</h1>
     <div class="muted">{{ date_range }} - {{ trip.metadata.primary_destination }}</div>
     <div class="meta">
@@ -752,12 +836,20 @@ _HTML_TEMPLATE = """<!doctype html>
         <div class="poi-grid">
           {% for poi in day.poi_images %}
             <div class="poi-card">
-              <img src="{{ poi.image }}" alt="{{ poi.name }}">
+              <div class="poi-media">
+                <img src="{{ poi.image }}" alt="{{ poi.name }}">
+                {% if poi.kind_label %}
+                  <div class="poi-badge">{{ poi.kind_label }}</div>
+                {% endif %}
+              </div>
               <div>
                 <strong>{{ poi.name }}</strong>
                 {% if poi.address %}<br><span class="muted">{{ poi.address }}</span>{% endif %}
                 {% if poi.street_view_url %}
                   <br><a href="{{ poi.street_view_url }}">Street View</a>
+                {% endif %}
+                {% if poi.street_view_note %}
+                  <br><span class="muted">{{ poi.street_view_note }}</span>
                 {% endif %}
               </div>
             </div>
@@ -806,13 +898,16 @@ _HTML_TEMPLATE = """<!doctype html>
           {% if place.street_view_url %}
             | <a href="{{ place.street_view_url }}">Street View</a>
           {% endif %}
+          {% if place.street_view_note %}
+            <div class="muted">{{ place.street_view_note }}</div>
+          {% endif %}
         </div>
       {% endfor %}
     </div>
   </section>
 
   <div class="footer">
-    Generated by Travel-Planner. Map and Street View imagery from Google when available.
+    Generated by Travel Planner. Map and Street View imagery from Google when available.
   </div>
 </body>
 </html>

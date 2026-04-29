@@ -3,7 +3,12 @@
  * /api/* to http://127.0.0.1:8787 (see astro.config.mjs).
  */
 
-import type { MapsKeyResponse, SnapshotsResponse, TripBundle } from "./types";
+import type {
+  LocationPreview,
+  MapsKeyResponse,
+  SnapshotsResponse,
+  TripBundle,
+} from "./types";
 
 async function getJSON<T>(url: string): Promise<T> {
   const res = await fetch(url);
@@ -34,4 +39,8 @@ export const api = {
     ),
   mapsKey: () => getJSON<MapsKeyResponse>("/api/maps-key"),
   health: () => getJSON<{ status: string }>("/api/health"),
+  placePreview: (placeId: string) =>
+    getJSON<LocationPreview | null>(
+      `/api/places/${encodeURIComponent(placeId)}/preview`,
+    ),
 };

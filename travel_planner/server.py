@@ -42,6 +42,7 @@ from travel_planner.storage import (
     load_trip,
     set_current_snapshot,
 )
+from travel_planner.street_view import LocationPreviewResolver
 from travel_planner.time_engine import (
     HaversineFallback,
     all_gaps,
@@ -49,7 +50,7 @@ from travel_planner.time_engine import (
 )
 
 app = FastAPI(
-    title="Travel-Planner",
+    title="Travel Planner",
     description="Local trip-planner backend. Loopback-only. No auth.",
     version="0.1.0",
 )
@@ -98,6 +99,20 @@ def get_trip() -> JSONResponse:
         "gaps": [g.model_dump(mode="json") for g in gaps],
     }
     return JSONResponse(payload)
+
+
+@app.get("/api/places/{place_id}/preview")
+def get_place_preview(place_id: str) -> dict[str, object] | None:
+    trip = _load_active()
+    place = trip.place_for(place_id)
+    if place is None:
+        raise HTTPException(status_code=404, detail=f"no place {place_id}")
+    settings = Settings()
+    if not settings.GOOGLE_MAPS_API_KEY:
+        return None
+    preview_resolver = LocationPreviewResolver(settings.GOOGLE_MAPS_API_KEY)
+    preview = preview_resolver.resolve(place)
+    return preview.to_dict() if preview is not None else None
 
 
 @app.get("/api/days")

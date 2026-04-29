@@ -56,6 +56,67 @@ function mapPage(mapSpec, apiKey) {
       window.__tpMapReady = "error";
     };
 
+    function formatDuration(minutes) {
+      if (minutes == null || minutes <= 0) return null;
+      const rounded = Math.round(minutes);
+      if (rounded < 60) return rounded + "m";
+      const hours = Math.floor(rounded / 60);
+      const remainder = rounded % 60;
+      return remainder > 0 ? hours + "h " + remainder + "m" : hours + "h";
+    }
+
+    function midpoint(path) {
+      if (!path || path.length === 0) return null;
+      return path[Math.floor(path.length / 2)];
+    }
+
+    function addLabelOverlay(map, position, text, options = {}) {
+      const overlay = new google.maps.OverlayView();
+      overlay.onAdd = function onAdd() {
+        const div = document.createElement("div");
+        div.textContent = text;
+        div.style.position = "absolute";
+        div.style.whiteSpace = "nowrap";
+        div.style.pointerEvents = "none";
+        div.style.transform = "translate(-50%, -50%)";
+        div.style.display = "inline-flex";
+        div.style.alignItems = "center";
+        div.style.justifyContent = "center";
+        div.style.gap = "4px";
+        div.style.padding = options.padding || "3px 8px";
+        div.style.borderRadius = options.rounded === false ? "4px" : "999px";
+        div.style.background = options.background || "rgba(255, 255, 255, 0.95)";
+        div.style.color = options.color || "#0f172a";
+        div.style.border = "1px solid " + (options.borderColor || "#cbd5e1");
+        div.style.boxShadow = "0 1px 4px rgba(15, 23, 42, 0.18)";
+        div.style.fontSize = options.fontSize || "10px";
+        div.style.fontWeight = "700";
+        div.style.lineHeight = "1";
+        div.style.letterSpacing = "0";
+        div.style.fontFamily =
+          '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        this.div = div;
+        this.getPanes().overlayMouseTarget.appendChild(div);
+      };
+      overlay.draw = function draw() {
+        if (!this.div) return;
+        const projection = this.getProjection();
+        if (!projection) return;
+        const point = projection.fromLatLngToDivPixel(
+          new google.maps.LatLng(position.lat, position.lng),
+        );
+        if (!point) return;
+        this.div.style.left = (point.x + (options.offsetX || 0)) + "px";
+        this.div.style.top = (point.y + (options.offsetY || 0)) + "px";
+      };
+      overlay.onRemove = function onRemove() {
+        if (this.div) this.div.remove();
+        this.div = null;
+      };
+      overlay.setMap(map);
+      return overlay;
+    }
+
     function extendBounds(bounds, point) {
       bounds.extend(new google.maps.LatLng(point.lat, point.lng));
     }
@@ -74,6 +135,7 @@ function mapPage(mapSpec, apiKey) {
 
       const bounds = new google.maps.LatLngBounds();
       let count = 0;
+      const overlays = [];
 
       for (const pathSpec of spec.paths || []) {
         let path = [];
@@ -85,7 +147,7 @@ function mapPage(mapSpec, apiKey) {
         if (path.length === 0) continue;
         for (const point of path) bounds.extend(point);
         count += path.length;
-        new google.maps.Polyline({
+        const line = new google.maps.Polyline({
           map,
           path,
           geodesic: Boolean(pathSpec.geodesic),
@@ -93,6 +155,39 @@ function mapPage(mapSpec, apiKey) {
           strokeOpacity: pathSpec.geodesic ? 0.72 : 0.95,
           strokeWeight: pathSpec.weight || 5,
         });
+        line.setOptions({
+          icons: [
+            {
+              icon: {
+                path: "M -2,1.5 L 0,-2 L 2,1.5",
+                strokeColor: "#ffffff",
+                strokeOpacity: 1,
+                strokeWeight: 1.6,
+                scale: 1,
+              },
+              offset: "0px",
+              repeat: pathSpec.geodesic ? "30px" : "16px",
+            },
+          ],
+        });
+        if (pathSpec.duration_minutes != null && pathSpec.duration_minutes > 0) {
+          const labelPos = midpoint(path);
+          const labelText = formatDuration(pathSpec.duration_minutes);
+          if (labelPos && labelText) {
+            overlays.push(
+              addLabelOverlay(
+                map,
+                { lat: labelPos.lat(), lng: labelPos.lng() },
+                (pathSpec.geodesic ? "✈ " : "🚗 ") + labelText,
+                {
+                  color: pathSpec.color,
+                  borderColor: pathSpec.color,
+                  offsetY: -16,
+                },
+              ),
+            );
+          }
+        }
       }
 
       for (const markerSpec of spec.markers || []) {
@@ -118,6 +213,19 @@ function mapPage(mapSpec, apiKey) {
             strokeWeight: 2,
           },
         });
+        if (markerSpec.duration_minutes != null && markerSpec.duration_minutes >= 20) {
+          const labelText = formatDuration(markerSpec.duration_minutes);
+          if (labelText) {
+            overlays.push(
+              addLabelOverlay(map, position, labelText, {
+                color: "#1f2937",
+                borderColor: markerSpec.color,
+                offsetY: 18,
+                rounded: false,
+              }),
+            );
+          }
+        }
       }
 
       if (count > 1) {
@@ -127,10 +235,10 @@ function mapPage(mapSpec, apiKey) {
         map.setZoom(14);
       }
 
-      google.maps.event.addListenerOnce(map, "idle", () => {
+      google.maps.event.addListenerOnce(map, "tilesloaded", () => {
         window.setTimeout(() => {
           window.__tpMapReady = true;
-        }, 1200);
+        }, 1500);
       });
     };
   </script>
@@ -180,9 +288,13 @@ async function renderMaps(browser, spec, apiKey) {
         waitUntil: "domcontentloaded",
         timeout: 30000,
       });
-      await page.waitForFunction("window.__tpMapReady === true", null, {
-        timeout: 45000,
-      });
+      await page.waitForFunction(
+        `window.__tpMapReady === true && document.querySelectorAll("#map img").length > 0 && Array.from(document.querySelectorAll("#map img")).every((img) => img.complete && img.naturalWidth > 0)`,
+        null,
+        {
+          timeout: 45000,
+        },
+      );
       await page.locator("#map").screenshot({ path: mapSpec.output_path });
       await page.close();
     }
