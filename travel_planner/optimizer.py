@@ -20,22 +20,34 @@ Pipeline
 4.  **Emit** — write ``days/<date>.yaml`` matching the existing snapshot
     format, with explicit BnB-return drives between activities.
 
-KNOWN LIMITATION — NEEDS FOLLOW-UP
-----------------------------------
-Hyperparameters are currently hand-tuned per trip (max_drive_minutes_per_day,
-max_zones_per_day, max_items_per_day, max_energy_per_day, day_fill_bonus,
-pair_drive_weight, drive_buffer_minutes). Switching to a different city /
-trip length / user profile will require re-tuning. Architectural fix path:
+AUTO-CALIBRATION
+----------------
+Trip-specific hyperparameters are derived from the candidate set's own
+statistics (median pairwise drive, median BnB drive, median activity
+duration) by ``auto_calibrate()``. Fields left at 0 (the unset sentinel)
+in ``planner.yaml`` are auto-filled per trip; explicit values pass through
+as overrides. Switching cities / trip lengths / user profiles no longer
+needs per-trip tuning of:
 
-- Replace hard caps with soft penalties in the objective (let CP-SAT find
-  the equilibrium; no threshold to tune).
-- Derive trip-specific scales from the candidate-set itself (e.g.
-  drive_buffer_minutes = median pairwise drive; max_items_per_day from
-  active-window ÷ median activity duration).
-- LLM-as-router proposes initial weights from trip metadata (Hawaii vs
-  Tokyo vs solo backpacking → different defaults).
-- Pareto sweep over (α drive, β zone, γ energy) — present a frontier of
-  plans rather than a single tuned point.
+  * ``drive_buffer_minutes``     — half the median pairwise drive
+  * ``max_items_per_day``        — window ÷ (median duration + buffer)
+  * ``max_drive_minutes_per_day``— items × 2 × median BnB drive
+  * ``pair_drive_weight``        — 100 ÷ median pairwise drive (one
+                                    median-pair penalty equals one anchor pt)
+
+Still user-judgment (kept as explicit yaml fields):
+  * ``max_energy_per_day``, ``max_high_energy_per_day``,
+    ``high_energy_threshold``  — human stamina cap, not data-derivable.
+  * ``max_zones_per_day``       — depends on geography topology + zone graph.
+  * ``day_fill_bonus``          — soft preference for spread vs concentrate.
+
+REMAINING DEBT
+--------------
+* Replace hard caps with soft objective penalties (so the optimizer
+  finds equilibrium without thresholds at all).
+* Pareto sweep over (α drive, β zone, γ energy) — frontier of plans.
+* LLM-as-router proposes initial weights from trip metadata
+  (tropical island, mom-friendly, etc.).
 """
 
 from __future__ import annotations
@@ -177,17 +189,20 @@ def load_planner(planner_path: Path) -> tuple[list[Candidate], list[Lock], Const
 
     zone_assignments: dict[str, str] = raw.get("zone_assignments") or {}
 
+    # Auto-derived fields use 0 as the "unset / please-calibrate" sentinel.
+    # `auto_calibrate()` (called by solve_snapshot) replaces 0s with values
+    # computed from the candidate set's own statistics — no per-trip tuning.
     constraints = Constraints(
         bnb_place_id=cons_raw["bnb_place_id"],
         earliest_minutes=_parse_hhmm(cons_raw.get("earliest_start", "09:00")),
         latest_minutes=_parse_hhmm(cons_raw.get("latest_end", "23:00")),
-        max_drive_minutes_per_day=cons_raw.get("max_drive_minutes_per_day", 240),
+        max_drive_minutes_per_day=cons_raw.get("max_drive_minutes_per_day", 0),
         max_energy_per_day=cons_raw.get("max_energy_per_day", 18),
-        drive_buffer_minutes=cons_raw.get("drive_buffer_minutes", 30),
+        drive_buffer_minutes=cons_raw.get("drive_buffer_minutes", 0),
         active_days=tuple(date_t.fromisoformat(d) for d in cons_raw["active_days"]),
-        max_items_per_day=cons_raw.get("max_items_per_day", 5),
+        max_items_per_day=cons_raw.get("max_items_per_day", 0),
         day_fill_bonus=cons_raw.get("day_fill_bonus", 200),
-        pair_drive_weight=cons_raw.get("pair_drive_weight", 3),
+        pair_drive_weight=cons_raw.get("pair_drive_weight", 0),
         max_high_energy_per_day=cons_raw.get("max_high_energy_per_day", 1),
         high_energy_threshold=cons_raw.get("high_energy_threshold", 5),
         max_zones_per_day=cons_raw.get("max_zones_per_day", 2),
@@ -255,6 +270,103 @@ def load_places(places_dir: Path) -> dict[str, Place]:
         except Exception as e:  # noqa: BLE001
             print(f"warn: skipping {fp.name}: {e}", file=sys.stderr)
     return out
+
+
+# ── Auto-calibration: derive hyperparameters from candidate-set stats ──
+
+
+def _median(xs: list[int], fallback: int) -> int:
+    if not xs:
+        return fallback
+    s = sorted(xs)
+    return s[len(s) // 2]
+
+
+def auto_calibrate(
+    constraints: Constraints,
+    candidates: list[Candidate],
+    places: dict[str, Place],
+) -> Constraints:
+    """Replace any field still set to 0 (the 'unset' sentinel) with a value
+    derived from the candidate set's own statistics. Lets the solver work
+    on a new trip without re-tuning per-trip hyperparameters.
+
+    Auto-derived:
+      * ``drive_buffer_minutes`` — half the median pairwise drive between
+        candidates (adjacent-in-route drives are typically below median).
+      * ``max_items_per_day`` — how many median-duration items fit in the
+        active window after accounting for buffer drives.
+      * ``max_drive_minutes_per_day`` — round-trip-from-BnB upper bound
+        for ``max_items_per_day`` candidates at median BnB-drive distance.
+      * ``pair_drive_weight`` — scaled so a 1-median-pair drive penalty
+        roughly equals one anchor_score point in the objective.
+
+    User-provided non-zero values pass through unchanged.
+    """
+    activities = [c for c in candidates if c.kind != "restaurant"]
+    bnb = places.get(constraints.bnb_place_id)
+    if bnb is None or bnb.lat is None or bnb.lng is None:
+        return constraints
+
+    pairwise: list[int] = []
+    bnb_drives: list[int] = []
+    durations = [c.duration_minutes for c in activities if c.duration_minutes > 0]
+    for i, c1 in enumerate(activities):
+        p1 = places.get(c1.place_id)
+        if p1 is None or p1.lat is None or p1.lng is None:
+            continue
+        bnb_drives.append(drive_seconds(bnb, p1) // 60)
+        for c2 in activities[i + 1 :]:
+            p2 = places.get(c2.place_id)
+            if p2 is None or p2.lat is None or p2.lng is None:
+                continue
+            d = drive_seconds(p1, p2) // 60
+            if d > 0:
+                pairwise.append(d)
+
+    median_pair = _median(pairwise, fallback=30)
+    median_bnb = _median(bnb_drives, fallback=30)
+    median_dur = _median(durations, fallback=75)
+    available = max(60, constraints.latest_minutes - constraints.earliest_minutes)
+
+    auto_buffer = max(15, median_pair // 2)
+    auto_items = max(3, available // max(1, median_dur + auto_buffer))
+    auto_drive = max(120, int(auto_items) * 2 * median_bnb)
+    # 1 anchor_score point ≈ 100 in the objective; equate one median-pair drive
+    # to one anchor point so neither dominates.
+    auto_pair_w = max(1, 100 // max(1, median_pair))
+
+    drive_buffer = constraints.drive_buffer_minutes or auto_buffer
+    items_cap = constraints.max_items_per_day or int(auto_items)
+    drive_cap = constraints.max_drive_minutes_per_day or auto_drive
+    pair_w = constraints.pair_drive_weight or auto_pair_w
+
+    print(
+        "auto-calibrate: "
+        f"buffer={drive_buffer}m{' (auto)' if not constraints.drive_buffer_minutes else ''} "
+        f"items/day={items_cap}{' (auto)' if not constraints.max_items_per_day else ''} "
+        f"drive/day={drive_cap}m{' (auto)' if not constraints.max_drive_minutes_per_day else ''} "
+        f"pair_w={pair_w}{' (auto)' if not constraints.pair_drive_weight else ''} "
+        f"[stats: med_pair={median_pair}m med_bnb={median_bnb}m med_dur={median_dur}m]",
+        file=sys.stderr,
+    )
+
+    return Constraints(
+        bnb_place_id=constraints.bnb_place_id,
+        earliest_minutes=constraints.earliest_minutes,
+        latest_minutes=constraints.latest_minutes,
+        max_drive_minutes_per_day=drive_cap,
+        max_energy_per_day=constraints.max_energy_per_day,
+        drive_buffer_minutes=drive_buffer,
+        active_days=constraints.active_days,
+        max_items_per_day=items_cap,
+        day_fill_bonus=constraints.day_fill_bonus,
+        pair_drive_weight=pair_w,
+        max_high_energy_per_day=constraints.max_high_energy_per_day,
+        high_energy_threshold=constraints.high_energy_threshold,
+        max_zones_per_day=constraints.max_zones_per_day,
+        zones=constraints.zones,
+    )
 
 
 # ── Stage 1a: Gillett-Miller polar-sweep day-assignment ─────────────────
@@ -966,6 +1078,7 @@ def solve_snapshot(
         f"loaded {len(candidates)} candidates, {len(locks)} locks, {n_d} active days "
         f"(method={method})"
     )
+    constraints = auto_calibrate(constraints, candidates, places)
     if method == "sweep":
         assignment = sweep_assignment(candidates, locks, constraints, places)
     else:
