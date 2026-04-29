@@ -10,7 +10,7 @@ from datetime import date, datetime, time
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class ItemType(StrEnum):
@@ -140,6 +140,33 @@ class Item(BaseModel):
     # Useful for differentiating named anchors (🤿 snorkel, 🏄 surf, ⛵ catamaran,
     # 🥾 hike, 👑 palace, 🌺 luau, etc).
     icon: str | None = None
+
+    @model_validator(mode="after")
+    def _validate_route(self) -> Item:
+        """Reject transit/flight items that have no actual route geometry.
+
+        Without a polyline (or waypoints), the map will fall back to drawing a
+        straight line between from/to — which goes through the ocean, mountains,
+        and otherwise non-existent roads. This validator turns that silent
+        failure into a hard load error, forcing the caller to backfill via
+        ``travel_planner/polyline_backfill.py`` before saving.
+        """
+        if self.type not in (ItemType.TRANSIT, ItemType.FLIGHT):
+            return self
+        if self.polyline:
+            return self
+        if self.waypoints and len(self.waypoints) >= 2:
+            return self
+        # Same-place transit (e.g., walk-in-place) is a noop, allow.
+        if self.from_place_id and self.to_place_id and self.from_place_id == self.to_place_id:
+            return self
+        raise ValueError(
+            f"Transit item {self.id!r} ({self.from_place_id} → {self.to_place_id}) "
+            "has no polyline AND no waypoints. The map would draw a straight line, "
+            "not the actual road route. Run "
+            "`python -m travel_planner.polyline_backfill <snapshot>` "
+            "to fetch real routes from Google Directions."
+        )
 
 
 class DayPacing(StrEnum):

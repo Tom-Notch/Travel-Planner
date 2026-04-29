@@ -604,12 +604,12 @@ export function TripMap({ trip, apiKey }: Props) {
           <div
             title={p.name}
             style={{
-              width: 9,
-              height: 9,
+              width: 14,
+              height: 14,
               borderRadius: "50%",
-              background: "rgba(120, 120, 120, 0.5)",
-              border: "1.5px solid rgba(255, 255, 255, 0.85)",
-              boxShadow: "0 0 1px rgba(0,0,0,0.4)",
+              background: "rgba(75, 85, 99, 0.85)",
+              border: "2px solid #ffffff",
+              boxShadow: "0 1px 3px rgba(0,0,0,0.35)",
               cursor: "pointer",
               pointerEvents: "auto",
             }}
