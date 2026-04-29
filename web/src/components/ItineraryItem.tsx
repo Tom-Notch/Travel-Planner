@@ -74,7 +74,7 @@ export function ItineraryItem({
       : item.cost_estimate_per_person != null
         ? `${formatCurrency(item.cost_estimate_per_person)}/pp`
         : "";
-  const emoji = TYPE_EMOJI[item.type] ?? "◇";
+  const emoji = item.icon ?? TYPE_EMOJI[item.type] ?? "◇";
 
   return (
     <div

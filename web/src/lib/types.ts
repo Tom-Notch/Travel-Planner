@@ -99,6 +99,7 @@ export interface Item {
   booking_status: BookingStatus;
   confirmation_code?: string | null;
   tags: string[];
+  icon?: string | null; // optional emoji override; falls back to TYPE_EMOJI by item.type
 }
 
 export interface Day {

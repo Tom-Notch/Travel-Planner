@@ -135,6 +135,12 @@ class Item(BaseModel):
     confirmation_code: str | None = None
     tags: list[str] = Field(default_factory=list)
 
+    # Optional emoji override for the left-panel itinerary list. When unset, the
+    # frontend falls back to a generic glyph picked by item.type (🍽️ / ✈️ / ◇).
+    # Useful for differentiating named anchors (🤿 snorkel, 🏄 surf, ⛵ catamaran,
+    # 🥾 hike, 👑 palace, 🌺 luau, etc).
+    icon: str | None = None
+
 
 class DayPacing(StrEnum):
     CHILL = "chill"  # 1-3 anchor items + lots of slack
