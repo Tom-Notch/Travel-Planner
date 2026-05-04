@@ -6,6 +6,7 @@ parallel track: each pins to one or more days + optionally a place.
 
 from __future__ import annotations
 
+import sys
 from datetime import date, datetime, time
 from enum import StrEnum
 from typing import Any, Literal
@@ -143,13 +144,12 @@ class Item(BaseModel):
 
     @model_validator(mode="after")
     def _validate_route(self) -> Item:
-        """Reject transit/flight items that have no actual route geometry.
+        """Warn (not fail) when transit items lack route geometry.
 
-        Without a polyline (or waypoints), the map will fall back to drawing a
-        straight line between from/to — which goes through the ocean, mountains,
-        and otherwise non-existent roads. This validator turns that silent
-        failure into a hard load error, forcing the caller to backfill via
-        ``travel_planner/polyline_backfill.py`` before saving.
+        The server auto-backfills missing polylines via Google Directions before
+        loading, so a hard error here would prevent the server from ever starting
+        after adding a new transit item. A warning lets the server load and serve
+        straight-line fallbacks until the backfill resolves the route.
         """
         if self.type not in (ItemType.TRANSIT, ItemType.FLIGHT):
             return self
@@ -157,16 +157,14 @@ class Item(BaseModel):
             return self
         if self.waypoints and len(self.waypoints) >= 2:
             return self
-        # Same-place transit (e.g., walk-in-place) is a noop, allow.
         if self.from_place_id and self.to_place_id and self.from_place_id == self.to_place_id:
             return self
-        raise ValueError(
-            f"Transit item {self.id!r} ({self.from_place_id} → {self.to_place_id}) "
-            "has no polyline AND no waypoints. The map would draw a straight line, "
-            "not the actual road route. Run "
-            "`python -m travel_planner.polyline_backfill <snapshot>` "
-            "to fetch real routes from Google Directions."
+        print(
+            f"[route] WARNING: {self.id!r} ({self.from_place_id} → {self.to_place_id}) "
+            "has no polyline — map will show a straight line until backfill runs.",
+            file=sys.stderr,
         )
+        return self
 
 
 class DayPacing(StrEnum):

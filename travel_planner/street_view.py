@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import math
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -53,6 +54,8 @@ class LocationPreview:
     distance_meters: int | None = None
     message: str | None = None
     attribution: list[str] | None = None
+    # always fetched separately; never None just because SV succeeded
+    place_photo_url: str | None = None
 
     @property
     def is_fallback(self) -> bool:
@@ -71,6 +74,7 @@ class LocationPreview:
             "message": self.message,
             "attribution": self.attribution or [],
             "is_fallback": self.is_fallback,
+            "place_photo_url": self.place_photo_url,
         }
 
 
@@ -88,10 +92,11 @@ class LocationPreviewResolver:
     """Resolve a preview image/link for a POI coordinate."""
 
     _EXACT_THRESHOLD_M = 25.0
-    _SEARCH_RADII_M = (50, 100, 200, 400, 800, 1600, 3200)
+    _SEARCH_RADII_M = (50, 100, 200, 400, 800, 1600, 3200, 6400, 12800)
     _SEARCH_ANGLES_DEG = tuple(range(0, 360, 45))
     _PLACE_PHOTO_TTL = timedelta(days=7)
     _STREET_VIEW_TTL = timedelta(days=365)
+    _PROBE_WORKERS = 20
 
     def __init__(
         self,
@@ -134,6 +139,9 @@ class LocationPreviewResolver:
         requested: LocationPoint,
         client: httpx.Client,
     ) -> LocationPreview:
+        # Fetch place photo independently — not as a fallback, always alongside SV
+        photo_url = self._fetch_place_photo_url(client, place)
+
         exact = self._street_view_probe(client, requested)
         if (
             exact is not None
@@ -147,6 +155,7 @@ class LocationPreviewResolver:
                 image_url=exact.image_url,
                 click_url=exact.click_url,
                 distance_meters=exact.distance_meters,
+                place_photo_url=photo_url,
             )
 
         nearest = self._nearest_street_view(client, requested)
@@ -159,6 +168,7 @@ class LocationPreviewResolver:
                 click_url=nearest.click_url,
                 distance_meters=nearest.distance_meters,
                 message=_nearest_message(nearest.distance_meters),
+                place_photo_url=photo_url,
             )
 
         if exact is not None and exact.resolved is not None:
@@ -170,17 +180,17 @@ class LocationPreviewResolver:
                 click_url=exact.click_url,
                 distance_meters=exact.distance_meters,
                 message=_nearest_message(exact.distance_meters),
+                place_photo_url=photo_url,
             )
 
-        place_photo = self._place_photo_preview(client, place)
-        if place_photo is not None:
+        if photo_url is not None:
             return LocationPreview(
-                requested=place_photo.requested,
+                requested=requested,
                 kind="place_photo",
-                image_url=place_photo.image_url,
-                click_url=place_photo.click_url,
+                image_url=photo_url,
+                click_url=place.place_url or _fallback_click_url(place, requested),
                 message="Street View unavailable at the exact spot; using a Google Place photo.",
-                attribution=place_photo.attribution,
+                place_photo_url=photo_url,
             )
 
         return LocationPreview(
@@ -193,15 +203,70 @@ class LocationPreviewResolver:
             message="Street View and Google Place photos are unavailable near this location.",
         )
 
+    def _fetch_place_photo_url(self, client: httpx.Client, place: Place) -> str | None:
+        """Fetch a Google Place photo URL, using text search when google_place_id is absent."""
+        place_id = place.google_place_id
+
+        if not place_id:
+            if not place.name or place.lat is None or place.lng is None:
+                return None
+            try:
+                resp = client.get(
+                    "https://maps.googleapis.com/maps/api/place/findplacefromtext/json",
+                    params={
+                        "input": place.name,
+                        "inputtype": "textquery",
+                        "fields": "place_id",
+                        "locationbias": f"point:{place.lat},{place.lng}",
+                        "key": self.api_key,
+                    },
+                )
+                resp.raise_for_status()
+                payload = resp.json()
+            except (httpx.HTTPError, ValueError):
+                return None
+            if payload.get("status") != "OK":
+                return None
+            candidates = payload.get("candidates") or []
+            if not candidates:
+                return None
+            place_id = candidates[0].get("place_id") if candidates[0] else None
+            if not isinstance(place_id, str) or not place_id:
+                return None
+
+        try:
+            resp = client.get(
+                "https://maps.googleapis.com/maps/api/place/details/json",
+                params={"place_id": place_id, "fields": "photos", "key": self.api_key},
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+        except (httpx.HTTPError, ValueError):
+            return None
+        if payload.get("status") != "OK":
+            return None
+        photos = (payload.get("result") or {}).get("photos") or []
+        if not isinstance(photos, list) or not photos:
+            return None
+        photo_ref = (photos[0] or {}).get("photo_reference")
+        if not isinstance(photo_ref, str) or not photo_ref:
+            return None
+        return place_photo_url(photo_ref, self.api_key)
+
     def _street_view_probe(
         self,
         client: httpx.Client,
         requested: LocationPoint,
+        radius_m: int = 50,
     ) -> StreetViewCandidate | None:
         try:
             resp = client.get(
                 "https://maps.googleapis.com/maps/api/streetview/metadata",
-                params={"location": f"{requested.lat},{requested.lng}", "key": self.api_key},
+                params={
+                    "location": f"{requested.lat},{requested.lng}",
+                    "radius": str(radius_m),
+                    "key": self.api_key,
+                },
             )
             resp.raise_for_status()
             payload = resp.json()
@@ -240,19 +305,44 @@ class LocationPreviewResolver:
         client: httpx.Client,
         requested: LocationPoint,
     ) -> StreetViewCandidate | None:
+        # Each probe uses a search radius = half the ring radius so overlapping rings
+        # guarantee full coverage without pulling in panos more than 2× the ring distance.
+        probe_tasks: list[tuple[LocationPoint, int]] = [
+            (LocationPoint(lat=lat, lng=lng), max(50, radius_m // 2))
+            for radius_m in self._SEARCH_RADII_M
+            for lat, lng in _ring_points(requested.lat, requested.lng, radius_m)
+        ]
+
+        timeout = self.timeout_s
+
+        def probe(args: tuple[LocationPoint, int]) -> StreetViewCandidate | None:
+            point, radius_m = args
+            with httpx.Client(timeout=timeout, follow_redirects=True) as c:
+                return self._street_view_probe(c, point, radius_m=radius_m)
+
         best: StreetViewCandidate | None = None
-        for radius_m in self._SEARCH_RADII_M:
-            for lat, lng in _ring_points(requested.lat, requested.lng, radius_m):
-                candidate = self._street_view_probe(client, LocationPoint(lat=lat, lng=lng))
+        with ThreadPoolExecutor(max_workers=self._PROBE_WORKERS) as ex:
+            for candidate in ex.map(probe, probe_tasks):
                 if candidate is None or candidate.resolved is None:
                     continue
-                if best is None or (
-                    candidate.distance_meters is not None
-                    and (
-                        best.distance_meters is None
-                        or candidate.distance_meters < best.distance_meters
+                # Distance must be from the original target, not the probe point
+                true_dist = int(
+                    round(
+                        _haversine_meters(
+                            (requested.lat, requested.lng),
+                            (candidate.resolved.lat, candidate.resolved.lng),
+                        )
                     )
-                ):
+                )
+                candidate = StreetViewCandidate(
+                    requested=requested,
+                    resolved=candidate.resolved,
+                    image_url=candidate.image_url,
+                    click_url=candidate.click_url,
+                    distance_meters=true_dist,
+                    pano_id=candidate.pano_id,
+                )
+                if best is None or true_dist < (best.distance_meters or 999_999):
                     best = candidate
         return best
 
@@ -387,6 +477,7 @@ def _preview_from_cache(payload: dict[str, object]) -> LocationPreview | None:
 
     attribution = payload.get("attribution")
     attrs = [str(v) for v in attribution] if isinstance(attribution, list) else None
+    place_photo = payload.get("place_photo_url")
     return LocationPreview(
         requested=LocationPoint(lat=float(requested_lat), lng=float(requested_lng)),
         kind=kind,
@@ -400,6 +491,7 @@ def _preview_from_cache(payload: dict[str, object]) -> LocationPreview | None:
         ),
         message=payload.get("message") if isinstance(payload.get("message"), str) else None,
         attribution=attrs,
+        place_photo_url=place_photo if isinstance(place_photo, str) else None,
     )
 
 

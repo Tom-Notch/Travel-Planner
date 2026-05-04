@@ -84,6 +84,7 @@ export interface LocationPreview {
   distance_meters?: number | null;
   attribution?: string[];
   is_fallback?: boolean;
+  place_photo_url?: string | null;
 }
 
 export interface TimeWindow {

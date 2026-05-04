@@ -97,11 +97,11 @@ def backfill_snapshot(snapshot_dir: Path) -> tuple[int, int]:
         items = raw.get("items") or []
         any_changed = False
         for item in items:
-            if item.get("type") not in ("transit", "flight"):
+            # Only driving/walking transit needs a Directions-API polyline.
+            # Flights use great-circle waypoints — skip them.
+            if item.get("type") != "transit":
                 continue
             if item.get("polyline"):
-                continue
-            if item.get("waypoints"):
                 continue
             from_id = item.get("from_place_id")
             to_id = item.get("to_place_id")

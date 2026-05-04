@@ -20,6 +20,7 @@ watcher TODO; right now the frontend can refetch on demand.)
 
 from __future__ import annotations
 
+import sys
 from datetime import date as date_t
 from pathlib import Path
 
@@ -69,8 +70,21 @@ app.add_middleware(
 
 
 def _load_active() -> Trip:
+    snap_dir = active_snapshot_dir()
+    # Auto-fetch real road routes for any transit item that lacks a polyline.
+    # Runs before load_trip() so the Pydantic models see complete geometry.
+    settings = Settings()
+    if settings.has_maps_key:
+        try:
+            from travel_planner.polyline_backfill import backfill_snapshot
+
+            filled, skipped = backfill_snapshot(snap_dir)
+            if filled:
+                print(f"[server] auto-backfilled {filled} polyline(s)", file=sys.stderr)
+        except Exception as exc:
+            print(f"[server] backfill skipped: {exc}", file=sys.stderr)
     try:
-        return load_trip(active_snapshot_dir())
+        return load_trip(snap_dir)
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
 

@@ -28,9 +28,11 @@ app = typer.Typer(name="travel-planner", help="Locally-run trip planner.")
 snapshot_app = typer.Typer(help="Manage trip plan snapshots.")
 migrate_app = typer.Typer(help="One-shot migrations from sibling repos.")
 export_app = typer.Typer(help="Export guidebooks and shareable artifacts.")
+flights_app = typer.Typer(help="Search and cache flight prices.")
 app.add_typer(snapshot_app, name="snapshot")
 app.add_typer(migrate_app, name="migrate")
 app.add_typer(export_app, name="export")
+app.add_typer(flights_app, name="flights")
 console = Console()
 
 
@@ -300,6 +302,129 @@ def export_pdf_command(
     console.print(f"[dim]HTML source: {result.html_path}[/]")
     if open_file and shutil.which("open"):
         subprocess.run(["open", str(result.pdf_path)], check=False)  # noqa: S603, S607
+
+
+@flights_app.command("search")
+def flights_search(
+    origin: str = typer.Argument(..., help="Origin IATA code, e.g. PIT"),
+    destination: str = typer.Argument(..., help="Destination IATA code, e.g. HNL"),
+    date: str = typer.Argument(..., help="Departure date YYYY-MM-DD"),
+    pax: int = typer.Option(1, "--pax", "-p", help="Number of passengers"),
+    cabin: str = typer.Option(
+        "economy",
+        "--cabin",
+        "-c",
+        help="Cabin class: economy | premium_economy | business | first",
+    ),
+    exclude: list[str] | None = typer.Option(  # noqa: B008
+        None,
+        "--exclude",
+        "-x",
+        help="Carrier name fragments to exclude (repeatable). E.g. -x delta -x united",
+    ),
+    top: int = typer.Option(10, "--top", "-n", help="Max results to show"),
+    bust_cache: bool = typer.Option(False, "--bust-cache", help="Ignore cache, fetch fresh"),
+) -> None:
+    """Search flights via SerpAPI (Google Flights), with optional carrier exclusion.
+
+    Examples:
+
+        travel-planner flights search PIT HNL 2026-05-11 --pax 4
+
+        travel-planner flights search HNL HFE 2026-05-17 --pax 1 \\
+            -x delta -x united -x american -x alaska -x hawaiian
+    """
+    from travel_planner.sources.flights import FlightSearchClient, SearchParams
+
+    s = Settings()
+    if not s.SERPAPI_API_KEY and not s.RAPIDAPI_KEY:
+        console.print(
+            "[red]No flight API key found.[/] Set SERPAPI_API_KEY or RAPIDAPI_KEY in .env."
+        )
+        raise typer.Exit(1)
+
+    params = SearchParams(
+        origin=origin.upper(),
+        destination=destination.upper(),
+        date=date,
+        passengers=pax,
+        cabin=cabin,
+        exclude_carriers=frozenset(exclude or []),
+    )
+
+    with console.status("Searching flights…"):
+        client = FlightSearchClient(settings=s)
+        offers = client.search(params, bust_cache=bust_cache)
+
+    if not offers:
+        console.print("[yellow]No results found.[/]")
+        return
+
+    route = f"{origin.upper()} → {destination.upper()}  |  {date}  |  {pax} pax  |  {cabin}"
+    table = Table(title=f"Flights {route}", show_header=True)
+    table.add_column("#", style="dim", width=3)
+    table.add_column("Carriers")
+    table.add_column("Route")
+    table.add_column("Stops", justify="center")
+    table.add_column("Duration", justify="right")
+    table.add_column("Depart", justify="right")
+    table.add_column("Arrive", justify="right")
+    table.add_column("Total", justify="right", style="bold green")
+    table.add_column("Per pax", justify="right")
+    table.add_column("Src", style="dim")
+
+    from travel_planner.sources.flights import _hhmm  # noqa: PLC0415
+
+    for i, o in enumerate(offers[:top], 1):
+        first, last = o.segments[0], o.segments[-1]
+        via = o.via_airports
+        route = (
+            f"{first.origin}→{'→'.join(via)}→{last.destination}"
+            if via
+            else f"{first.origin}→{last.destination}"
+        )
+        stops = "nonstop" if o.num_stops == 0 else f"{o.num_stops}"
+        h, m = divmod(o.total_duration_min, 60)
+        table.add_row(
+            str(i),
+            " + ".join(o.carriers),
+            route,
+            stops,
+            f"{h}h{m:02d}m",
+            _hhmm(first.depart_time),
+            _hhmm(last.arrive_time),
+            f"${o.price_usd:.0f}",
+            f"${o.price_per_person:.0f}",
+            o.source,
+        )
+
+    console.print(table)
+    shown = min(top, len(offers))
+    console.print(f"[dim]{len(offers)} results — showing top {shown}. Cached 4h.[/]")
+    if exclude:
+        console.print(f"[dim]Excluded carriers: {', '.join(sorted(exclude))}[/]")
+
+
+@flights_app.command("clear-cache")
+def flights_clear_cache(
+    origin: str = typer.Argument(...),
+    destination: str = typer.Argument(...),
+    date: str = typer.Argument(...),
+    pax: int = typer.Option(1, "--pax", "-p"),
+    cabin: str = typer.Option("economy", "--cabin", "-c"),
+) -> None:
+    """Remove a cached flight search result."""
+    from travel_planner.sources.flights import FlightSearchClient, SearchParams
+
+    params = SearchParams(
+        origin=origin.upper(),
+        destination=destination.upper(),
+        date=date,
+        passengers=pax,
+        cabin=cabin,
+    )
+    FlightSearchClient().clear_cache(params)
+    console.print(f"[green]✓[/] Cache cleared for {origin.upper()}→{destination.upper()} on {date}")
 
 
 def main() -> None:

@@ -16,14 +16,22 @@ interface StreetViewPanelProps {
   onClose: () => void;
 }
 
+type Tab = "photo" | "street";
+
 export function StreetViewPanel({
   place,
   title,
   apiKey,
   onClose,
 }: StreetViewPanelProps) {
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const [preview, setPreview] = useState<LocationPreview | null>(null);
+  const [activeTab, setActiveTab] = useState<Tab>("photo");
+  const [failedPhoto, setFailedPhoto] = useState(false);
+  const [failedStreet, setFailedStreet] = useState(false);
+  // undefined = loading, null = loaded (no preview), LocationPreview = loaded with data
+  const [preview, setPreview] = useState<LocationPreview | null | undefined>(
+    undefined,
+  );
+
   const point =
     place.lat != null && place.lng != null
       ? { lat: place.lat, lng: place.lng }
@@ -31,12 +39,14 @@ export function StreetViewPanel({
 
   useEffect(() => {
     let cancelled = false;
-    setPreview(null);
-    setFailedSrc(null);
+    setActiveTab("photo");
+    setPreview(undefined);
+    setFailedPhoto(false);
+    setFailedStreet(false);
     void api
       .placePreview(place.id)
       .then((data) => {
-        if (!cancelled) setPreview(data);
+        if (!cancelled) setPreview(data ?? null);
       })
       .catch(() => {
         if (!cancelled) setPreview(null);
@@ -46,31 +56,26 @@ export function StreetViewPanel({
     };
   }, [place.id]);
 
-  const staticUrl = useMemo(() => {
-    const previewImage = preview?.image_url ?? null;
+  // Place photo preferred; falls back to street view image if no google photo available
+  const photoUrl = !failedPhoto
+    ? (preview?.place_photo_url ?? (preview?.image_url || null))
+    : null;
+
+  const isActualPlacePhoto = !!(preview?.place_photo_url && !failedPhoto);
+
+  // Street view static image, computed from resolved or exact coordinates
+  const streetImageUrl = useMemo(() => {
+    if (!apiKey || failedStreet) return null;
     const previewResolved =
       preview?.resolved_lat != null && preview?.resolved_lng != null
         ? { lat: preview.resolved_lat, lng: preview.resolved_lng }
         : null;
-    const exactPoint = point;
-
-    if (previewImage && failedSrc !== previewImage) {
-      return previewImage;
-    }
-    if (previewResolved && apiKey) {
-      const fallback = streetViewStaticUrl(previewResolved, apiKey);
-      if (failedSrc !== fallback) return fallback;
-    }
-    if (exactPoint && apiKey) {
-      const fallback = streetViewStaticUrl(exactPoint, apiKey);
-      if (failedSrc !== fallback) return fallback;
-    }
-    return null;
+    const svPoint = previewResolved ?? point;
+    return svPoint ? streetViewStaticUrl(svPoint, apiKey) : null;
   }, [
     apiKey,
-    failedSrc,
+    failedStreet,
     point,
-    preview?.image_url,
     preview?.resolved_lat,
     preview?.resolved_lng,
   ]);
@@ -79,12 +84,6 @@ export function StreetViewPanel({
     preview?.click_url ??
     (point ? (place.street_view_url ?? streetViewClickUrl(point)) : null);
   const mapsUrl = googleMapsPlaceUrl(place);
-  const previewLabel =
-    preview?.kind === "place_photo"
-      ? "Place photo"
-      : preview?.kind === "street_view_nearest"
-        ? "Nearest Street View"
-        : "Street View";
 
   if (!point || !streetUrl) return null;
 
@@ -93,35 +92,90 @@ export function StreetViewPanel({
 
   return (
     <aside className="absolute bottom-3 left-3 right-3 z-10 overflow-hidden rounded-md border border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-zinc-950 sm:bottom-auto sm:left-auto sm:right-4 sm:top-4 sm:w-96">
-      <div className="relative aspect-video bg-zinc-100 dark:bg-zinc-900">
-        {staticUrl ? (
-          <img
-            src={staticUrl}
-            alt={`Street View for ${place.name}`}
-            className="h-full w-full object-cover"
-            onError={() => setFailedSrc(staticUrl)}
-          />
-        ) : (
-          <div className="flex h-full items-center justify-center px-6 text-center text-sm text-zinc-500 dark:text-zinc-400">
-            <div>
-              <ImageOff className="mx-auto mb-2 size-5" aria-hidden="true" />
-              Preview unavailable
-            </div>
-          </div>
-        )}
-        <div className="absolute left-3 top-3 rounded-full bg-white/90 px-2 py-0.5 text-xs font-medium text-zinc-900 shadow-sm">
-          {previewLabel}
-        </div>
+      {/* Tab bar */}
+      <div className="flex items-center border-b border-zinc-200 dark:border-zinc-800 pl-1 pr-2">
+        {(["photo", "street"] as Tab[]).map((tab) => (
+          <button
+            key={tab}
+            type="button"
+            onClick={() => setActiveTab(tab)}
+            className={`px-3 py-2.5 text-xs font-medium leading-none transition-colors ${
+              activeTab === tab
+                ? "border-b-2 border-zinc-900 text-zinc-900 dark:border-zinc-100 dark:text-zinc-100"
+                : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
+            }`}
+          >
+            {tab === "photo" ? "Photo" : "Street View ↗"}
+          </button>
+        ))}
         <button
           type="button"
-          aria-label="Close Street View panel"
+          aria-label="Close panel"
           onClick={onClose}
-          className="absolute right-2 top-2 inline-flex size-8 items-center justify-center rounded-full bg-black/65 text-white shadow-sm transition-colors hover:bg-black/80"
+          className="ml-auto inline-flex size-7 items-center justify-center rounded-full text-zinc-500 transition-colors hover:bg-zinc-100 dark:hover:bg-zinc-800"
         >
-          <X className="size-4" aria-hidden="true" />
+          <X className="size-3.5" aria-hidden="true" />
         </button>
       </div>
 
+      {/* Photo tab */}
+      {activeTab === "photo" && (
+        <div className="relative aspect-video bg-zinc-100 dark:bg-zinc-900">
+          {photoUrl ? (
+            <>
+              <img
+                key={photoUrl}
+                src={photoUrl}
+                alt={`Photo of ${place.name}`}
+                className="h-full w-full object-cover"
+                onError={() => setFailedPhoto(true)}
+              />
+              <div className="absolute left-3 top-3 rounded-full bg-white/90 px-2 py-0.5 text-xs font-medium text-zinc-900 shadow-sm">
+                {isActualPlacePhoto ? "Place photo" : "Street View preview"}
+              </div>
+            </>
+          ) : (
+            <div className="flex h-full items-center justify-center px-6 text-center text-sm text-zinc-500 dark:text-zinc-400">
+              <div>
+                <ImageOff className="mx-auto mb-2 size-5" aria-hidden="true" />
+                {preview === undefined ? "Loading…" : "No preview available"}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Street View tab */}
+      {activeTab === "street" && (
+        <a
+          href={streetUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="relative block aspect-video bg-zinc-100 dark:bg-zinc-900"
+        >
+          {streetImageUrl ? (
+            <img
+              key={streetImageUrl}
+              src={streetImageUrl}
+              alt={`Street View near ${place.name}`}
+              className="h-full w-full object-cover"
+              onError={() => setFailedStreet(true)}
+            />
+          ) : (
+            <div className="flex h-full items-center justify-center px-6 text-center text-sm text-zinc-500 dark:text-zinc-400">
+              <div>
+                <ImageOff className="mx-auto mb-2 size-5" aria-hidden="true" />
+                Street View unavailable
+              </div>
+            </div>
+          )}
+          <div className="absolute bottom-3 right-3 flex items-center gap-1 rounded-full bg-black/70 px-3 py-1 text-xs font-medium text-white">
+            Open interactive <ExternalLink className="size-3" />
+          </div>
+        </a>
+      )}
+
+      {/* Info and actions */}
       <div className="p-3">
         <div className="min-w-0">
           <h2 className="truncate text-sm font-semibold text-zinc-950 dark:text-zinc-50">
