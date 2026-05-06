@@ -3,7 +3,7 @@
 Locally-run, agent-orchestrated trip planner. **Day-driven itinerary on the
 left, Google Map on the right.** Click a day → expands its timeline, draws its
 route on the map. Inspired by Wanderlog, but local-only, no collaboration, no
-sync, fully agent-editable from Claude Code.
+sync, fully agent-editable.
 
 > Sister project to [Housing-Radar](https://github.com/Tom-Notch/Housing-Radar).
 > Same architectural bones (Python 3.12 + conda + uv backend, Astro 5 + React 19
@@ -74,19 +74,19 @@ tracked `trip.example.yaml` is only a schema/sample seed, not an active config.
 
 ```
 ┌─────────────────────────────────┬────────────────────────────┐
-│  Sample itinerary                │                            │
+│  Sample itinerary               │                            │
 │ ─────────────────────────────── │                            │
 │  ▸ Day 1  Sample activity       │                            │
 │  ▸ Day 2  Sample activity       │     [Google Map: that      │
-│      ◇ 09:30 USS Arizona         │      day's route polyline   │
-│      ◇ 12:00 Lunch — Highway In  │      auto-fit, color-coded  │
-│      ◇ 16:45 Mauka Warriors Luau │      markers]               │
-│  ▸ Day 3  Sample activity        │                            │
-│  ▸ Day 4  Sample activity        │                            │
-│  ▸ Day 5  Sample activity        │                            │
-│  ▸ Day 6  Sample activity        │                            │
-│  ▸ Day 7  Sample activity        │                            │
-│  ▸ Day 8  Sample activity        │                            │
+│      ◇ 09:30 USS Arizona        │      day's route polyline  │
+│      ◇ 12:00 Lunch — Highway In │      auto-fit, color-coded │
+│      ◇ 16:45 Mauka Warriors Luau│      markers]              │
+│  ▸ Day 3  Sample activity       │                            │
+│  ▸ Day 4  Sample activity       │                            │
+│  ▸ Day 5  Sample activity       │                            │
+│  ▸ Day 6  Sample activity       │                            │
+│  ▸ Day 7  Sample activity       │                            │
+│  ▸ Day 8  Sample activity       │                            │
 └─────────────────────────────────┴────────────────────────────┘
 ```
 
@@ -133,7 +133,3 @@ The skill at `.claude/skills/travel-planner/SKILL.md` handles:
 - **Exports:** A4 PDF guidebooks via Playwright/Chromium, with Google Maps route
   screenshots and optional Street View thumbnails
 - **Env management:** conda + uv
-
-## License
-
-MIT.

@@ -157,10 +157,15 @@ export function ItineraryItem({
               href={item.booking_url}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-xs text-blue-600 hover:underline"
+              className={cn(
+                "text-xs hover:underline",
+                item.tags.includes("must-book")
+                  ? "px-1.5 py-0.5 rounded bg-orange-600 text-white hover:bg-orange-700 font-medium"
+                  : "text-blue-600",
+              )}
               onClick={(e) => e.stopPropagation()}
             >
-              book →
+              {item.tags.includes("must-book") ? "Book Now →" : "book →"}
             </a>
           )}
         </div>

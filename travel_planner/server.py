@@ -36,7 +36,7 @@ from travel_planner.config import (
     Settings,
     active_snapshot_dir,
 )
-from travel_planner.models import Trip
+from travel_planner.models import ItemType, Trip
 from travel_planner.storage import (
     current_snapshot_name,
     list_snapshots,
@@ -49,6 +49,63 @@ from travel_planner.time_engine import (
     all_gaps,
     all_legs,
 )
+
+# Tolerance (degrees) for verifying that cached waypoints[0]/[-1] still match
+# the current from_place / to_place coords. Flights cross continents — a
+# loose 1.0° catches stale routings (e.g. waypoints still going via LAX
+# after switching to SFO). Driving / walking should be much tighter.
+_WAYPOINT_TOLERANCE_FLIGHT_DEG = 1.0
+_WAYPOINT_TOLERANCE_OTHER_DEG = 0.05
+
+
+def _strip_stale_waypoints(trip: Trip) -> None:
+    """Clear waypoints whose endpoints no longer match the item's from/to places.
+
+    When a flight is re-routed (e.g. Delta via LAX → United via SFO), the
+    cached great-circle waypoints can be silently left behind pointing at
+    the old hub. The map then renders a wrong arc instead of an honest
+    straight line. This sweep mutates the in-memory trip so the API
+    response reflects current coordinates only.
+    """
+    for day in trip.days:
+        for item in day.items:
+            if not item.waypoints:
+                continue
+            if not item.from_place_id or not item.to_place_id:
+                continue
+            from_place = trip.place_for(item.from_place_id)
+            to_place = trip.place_for(item.to_place_id)
+            if from_place is None or to_place is None:
+                continue
+            if (
+                from_place.lat is None
+                or from_place.lng is None
+                or to_place.lat is None
+                or to_place.lng is None
+            ):
+                continue
+            tol = (
+                _WAYPOINT_TOLERANCE_FLIGHT_DEG
+                if item.type == ItemType.FLIGHT
+                else _WAYPOINT_TOLERANCE_OTHER_DEG
+            )
+            start_lat, start_lng = item.waypoints[0]
+            end_lat, end_lng = item.waypoints[-1]
+            start_ok = (
+                abs(start_lat - from_place.lat) <= tol and abs(start_lng - from_place.lng) <= tol
+            )
+            end_ok = abs(end_lat - to_place.lat) <= tol and abs(end_lng - to_place.lng) <= tol
+            if not (start_ok and end_ok):
+                print(
+                    f"[route] WARNING: stripping stale waypoints on {item.id!r} "
+                    f"({item.from_place_id} → {item.to_place_id}); "
+                    f"cached endpoints {item.waypoints[0]}..{item.waypoints[-1]} "
+                    f"diverge from current places "
+                    f"({from_place.lat},{from_place.lng})..({to_place.lat},{to_place.lng})",
+                    file=sys.stderr,
+                )
+                item.waypoints = []
+
 
 app = FastAPI(
     title="Travel Planner",
@@ -104,6 +161,7 @@ def maps_key() -> dict[str, str]:
 @app.get("/api/trip")
 def get_trip() -> JSONResponse:
     trip = _load_active()
+    _strip_stale_waypoints(trip)
     provider = HaversineFallback()  # v1 fallback; Google Distance Matrix wired later
     legs = all_legs(trip, provider)
     gaps = all_gaps(trip)

@@ -112,8 +112,41 @@ def load_trip(snapshot_dir: Path) -> Trip:
     )
 
 
+def _normalize_time_field(val: Any) -> Any:
+    """Coerce sexagesimal-int times back to ``HH:MM:SS`` strings.
+
+    Unquoted YAML scalars like ``10:00:00`` (hour ≥ 10) are parsed by PyYAML
+    as base-60 integers (e.g. 36000 instead of "10:00:00"). Pydantic's
+    ``time`` validator then attaches a ``tzinfo=UTC`` to the resulting
+    ``datetime.time``, which downstream code can't compare against the naive
+    times produced by quoted strings — raising TypeError → HTTP 500.
+    Normalize at the storage boundary so the model layer always sees strings.
+    """
+    if isinstance(val, int):
+        h, rem = divmod(val, 3600)
+        m, s = divmod(rem, 60)
+        return f"{h:02d}:{m:02d}:{s:02d}"
+    return val
+
+
+def _normalize_item_payload(item: dict[str, Any]) -> dict[str, Any]:
+    """Return a copy of ``item`` with any int time_window fields stringified."""
+    tw = item.get("time_window")
+    if not isinstance(tw, dict):
+        return item
+    needs_fix = isinstance(tw.get("start"), int) or isinstance(tw.get("end"), int)
+    if not needs_fix:
+        return item
+    new_tw = {**tw}
+    if "start" in new_tw:
+        new_tw["start"] = _normalize_time_field(new_tw["start"])
+    if "end" in new_tw:
+        new_tw["end"] = _normalize_time_field(new_tw["end"])
+    return {**item, "time_window": new_tw}
+
+
 def _day_from_payload(payload: dict[str, Any]) -> Day:
-    items = [Item(**i) for i in payload.get("items", [])]
+    items = [Item(**_normalize_item_payload(i)) for i in payload.get("items", [])]
     return Day(
         date=payload["date"],
         title=payload.get("title"),

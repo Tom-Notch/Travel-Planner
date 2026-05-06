@@ -813,14 +813,32 @@ _HTML_TEMPLATE = """<!doctype html>
 
   <section class="section">
     <h2>Budget</h2>
-    <div>Total ceiling: {{ budget_total or "Not set" }}</div>
     <table class="budget-table">
-      {% for key, value in trip.budget.by_category_caps.items() %}
-        <tr>
-          <td>{{ key.replace("_", " ").title() }}</td>
-          <td class="right">${{ "{:,.0f}".format(value) }}</td>
+      {% if trip.budget.total_confirmed_usd is not none %}
+        <tr style="font-weight:700;font-size:1.05em;">
+          <td>Confirmed paid</td>
+          <td class="right">${{ "{:,.0f}".format(trip.budget.total_confirmed_usd) }}</td>
         </tr>
-      {% endfor %}
+      {% endif %}
+      {% if budget_total %}
+        <tr class="muted">
+          <td>Total ceiling</td>
+          <td class="right">{{ budget_total }}</td>
+        </tr>
+      {% endif %}
+      {% if trip.budget.by_category_caps %}
+        <tr>
+          <td colspan="2" style="padding-top:6px;font-weight:600;color:#555;">
+            Category caps
+          </td>
+        </tr>
+        {% for key, value in trip.budget.by_category_caps.items() %}
+          <tr>
+            <td class="muted" style="padding-left:12px;">{{ key.replace("_", " ").title() }}</td>
+            <td class="right">${{ "{:,.0f}".format(value) }}</td>
+          </tr>
+        {% endfor %}
+      {% endif %}
     </table>
   </section>
 
@@ -873,7 +891,13 @@ _HTML_TEMPLATE = """<!doctype html>
             {% if item.notes %}<div class="notes">{{ item.notes }}</div>{% endif %}
             {% for tag in item.tags %}<span class="pill">{{ tag }}</span>{% endfor %}
             {% if item.booking_url %}
-              <div><a href="{{ item.booking_url }}">Booking link</a></div>
+              {% if 'must-book' in item.tags %}
+                <div style="margin-top:4px"><a href="{{ item.booking_url }}"
+                  style="font-family:monospace;font-size:10px;word-break:break-all;"
+                  >{{ item.booking_url }}</a></div>
+              {% else %}
+                <div><a href="{{ item.booking_url }}">Booking link</a></div>
+              {% endif %}
             {% endif %}
           </div>
           <div class="cost">{{ item.cost }}</div>

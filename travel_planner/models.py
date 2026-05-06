@@ -205,6 +205,7 @@ class Base(BaseModel):
 
 class Budget(BaseModel):
     total_ceiling_usd: float | None = None
+    total_confirmed_usd: float | None = None  # actual confirmed/paid so far
     buffer_pct: float = 0.10
     by_category_caps: dict[str, float] = Field(default_factory=dict)
     currency: str = "USD"

@@ -304,6 +304,42 @@ def export_pdf_command(
         subprocess.run(["open", str(result.pdf_path)], check=False)  # noqa: S603, S607
 
 
+@export_app.command("packing-list")
+def export_packing_list(
+    output: Annotated[
+        Path | None,
+        typer.Option(
+            "--output",
+            "-o",
+            help="Write the packing list to a file instead of stdout.",
+        ),
+    ] = None,
+) -> None:
+    """Generate a categorized packing list from the active trip plan.
+
+    The list is mined from your day notes (BUY / Wear / NO X / etc.) and
+    enriched with sensible defaults for flights, beach activities, and
+    high-altitude items.
+    """
+    from datetime import date as _date
+
+    from travel_planner.packing_list import generate_packing_list, render_packing_list
+    from travel_planner.storage import load_trip
+
+    snapshot_dir = active_snapshot_dir()
+    trip = load_trip(snapshot_dir)
+    packing = generate_packing_list(trip)
+    text = render_packing_list(trip, packing, today_iso=_date.today().isoformat())
+
+    if output:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(text, encoding="utf-8")
+        console.print(f"[green]✓[/] Packing list written to {output}")
+    else:
+        # Plain print — keep formatting intact (no Rich markup).
+        print(text)  # noqa: T201
+
+
 @flights_app.command("search")
 def flights_search(
     origin: str = typer.Argument(..., help="Origin IATA code, e.g. PIT"),
@@ -425,6 +461,77 @@ def flights_clear_cache(
     )
     FlightSearchClient().clear_cache(params)
     console.print(f"[green]✓[/] Cache cleared for {origin.upper()}→{destination.upper()} on {date}")
+
+
+@app.command("check-urls")
+def check_urls() -> None:
+    """Check all booking_url fields in the active snapshot for broken links.
+
+    Makes concurrent HEAD requests (with GET fallback) and reports each URL's
+    status. Flags 4xx/5xx errors and path-changing redirects that suggest the
+    stored URL should be updated.
+    """
+    import asyncio
+
+    from travel_planner.url_checker import UrlCheck, check_all
+
+    snapshot_dir = active_snapshot_dir()
+    with console.status("Checking booking URLs…"):
+        results = asyncio.run(check_all(snapshot_dir))
+
+    if not results:
+        console.print("[yellow]No booking_url fields found in active snapshot.[/]")
+        return
+
+    table = Table(title="Booking URL Health Check", show_header=True)
+    table.add_column("Day", style="dim", width=12)
+    table.add_column("Activity", max_width=36)
+    table.add_column("MB", justify="center", width=4)
+    table.add_column("Status", justify="center", width=8)
+    table.add_column("Notes", max_width=50)
+
+    issues = 0
+    warnings = 0
+
+    def _sort_key(x: UrlCheck) -> tuple[bool, bool, str]:
+        return (x.ok and x.redirect_type != "path", x.inconclusive, x.day)
+
+    for r in sorted(results, key=_sort_key):
+        mb = "★" if r.is_must_book else ""
+        if r.inconclusive:
+            status_str = "[yellow]⚠ n/a[/]"
+            notes = "bot-blocked / timeout — verify manually"
+            warnings += 1
+        elif r.error:
+            status_str = "[red]✗ err[/]"
+            notes = r.error
+            issues += 1
+        elif not r.ok:
+            status_str = f"[red]✗ {r.status}[/]"
+            notes = ""
+            issues += 1
+        elif r.redirect_type == "path":
+            status_str = f"[yellow]↪ {r.status}[/]"
+            notes = f"→ {r.final_url}"
+            issues += 1
+        elif r.redirect_type == "trivial":
+            status_str = f"[dim]↪ {r.status}[/]"
+            notes = "(http→https or www — OK)"
+        else:
+            status_str = f"[green]✓ {r.status}[/]"
+            notes = ""
+        table.add_row(r.day, r.title, mb, status_str, notes)
+
+    console.print(table)
+    if issues:
+        console.print(f"\n[red]{issues} URL(s) are broken.[/]")
+    elif warnings:
+        console.print(
+            f"\n[yellow]{warnings} URL(s) could not be verified (bot protection)"
+            " — open manually to confirm.[/]"
+        )
+    else:
+        console.print("\n[green]All booking URLs are healthy.[/]")
 
 
 def main() -> None:
