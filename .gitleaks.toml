@@ -1,4 +1,4 @@
-title = "Housing Radar gitleaks config"
+title = "Travel-Planner gitleaks config"
 
 [allowlist]
 description = "Files that may legitimately contain key-shaped strings"

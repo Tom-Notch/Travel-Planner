@@ -66,7 +66,7 @@ The hierarchy lives on disk as one YAML per day + one JSON per place. See
 
 ## Source-vs-cache split
 
-Mirrors Housing-Radar's discipline: **source code in git, trip data local.**
+The core discipline is simple: **source code in git, trip data local.**
 
 - Tracked: `travel_planner/`, `web/`, `tests/`, `docs/`, root examples
 - Gitignored: `plans/` (the entire trip data tree), `output/`, `web/dist/`,

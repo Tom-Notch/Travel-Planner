@@ -60,7 +60,7 @@ repos:
       - id: yamlfmt
         exclude: (?i)(.*docker-compose.*|environment.*|requirement.*)$
         # `environment.yml` starts with `%YAML 1.2` which yamlfmt rejects;
-        # mirrors the spherical-frontend exclusion list.
+        # keep dependency environment files out of this YAML formatter.
 
   # ── GitHub Actions / workflows JSON-schema check ────────────────────
   - repo: https://github.com/sirosen/check-jsonschema
