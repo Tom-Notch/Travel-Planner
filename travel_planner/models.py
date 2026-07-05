@@ -145,20 +145,15 @@ class Item(BaseModel):
     def _validate_route(self) -> Item:
         """Enforce real route geometry for road transit (no straight lines).
 
-        Exempt: train, plane, subway. Everything else (drive/walk/bus/ferry/
-        taxi/uber/shuttle) must carry a routed polyline. The server
-        auto-backfills (Amap for China) before loading, so a leg only fails
-        here if it genuinely has no route and backfill could not fetch one.
-
-        The server auto-backfills missing polylines (Amap for China trips,
-        Google elsewhere) before loading, so hard-failing here would take the
-        whole app down on any transient routing hiccup. A warning lets the
-        server serve a straight-line fallback until backfill resolves it.
-
-        The server auto-backfills missing polylines via Google Directions before
-        loading, so a hard error here would prevent the server from ever starting
-        after adding a new transit item. A warning lets the server load and serve
-        straight-line fallbacks until the backfill resolves the route.
+        Exempt: train, plane, subway (teleport modes render as honest straight
+        lines). Everything else (drive/walk/bus/ferry/taxi/uber/shuttle) MUST
+        carry a routed polyline or great-circle waypoints. The server
+        auto-backfills (Amap for China, Google elsewhere) before loading, so a
+        leg only reaches this hard failure if it genuinely has no route and the
+        backfill could not fetch one — at which point failing loud is correct:
+        it is the guarantee that a plan never renders a faked straight road.
+        The frontend (`transitPath`) and `route_guarantee.verify_snapshot_routes`
+        enforce the same rule; keep all three in sync.
         """
         # Trains, planes, and subways legitimately render as straight lines;
         # every other transit mode MUST carry a real routed polyline.
@@ -195,6 +190,12 @@ class Day(BaseModel):
     primary_timezone: str = "Pacific/Honolulu"  # the day's dominant TZ
     pacing: DayPacing | None = None  # None = inherit trip default
     items: list[Item] = Field(default_factory=list)
+    # Synthetic driving legs auto-generated between consecutive stops that no
+    # explicit transit item bridges. Populated at load time from the route
+    # cache (see travel_planner.connections); never written to the day yaml and
+    # never shown in the itinerary list — the map renders them like any routed
+    # leg so every adjacent pair of stops is connected by a real route.
+    connections: list[Item] = Field(default_factory=list)
     notes: str = ""
 
 

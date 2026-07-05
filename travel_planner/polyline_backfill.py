@@ -40,9 +40,9 @@ DIRECTIONS_URL = "https://maps.googleapis.com/maps/api/directions/json"
 _POLYLINE_TOLERANCE_DEG = 0.05
 
 try:
-    import polyline as _polyline_lib  # type: ignore[import-not-found]
+    import polyline as _polyline_lib
 except ImportError:  # pragma: no cover - optional dependency
-    _polyline_lib = None
+    _polyline_lib = None  # type: ignore[assignment]
 
 
 def _polyline_endpoints_stale(
@@ -251,6 +251,40 @@ def backfill_snapshot(
 
         print(f"[backfill] using Google Directions for {provider} trip", file=sys.stderr)
         return _run_backfill(days_dir, places, _google_fetch)
+
+
+def auto_backfill(snapshot_dir: Path) -> tuple[int, int]:
+    """Detect the right routing provider for a snapshot and backfill it.
+
+    Shared by the server (on load) and the ``serve`` CLI startup gate so the
+    provider choice (Amap for China, Google elsewhere) lives in one place.
+    Returns ``(filled, skipped)``; a no-op ``(0, 0)`` when no usable key exists.
+    """
+    from travel_planner.config import Settings, detect_map_provider
+
+    settings = Settings()  # type: ignore[call-arg]
+    if not (settings.has_maps_key or settings.has_amap_key):
+        return (0, 0)
+
+    recommended = "google"
+    try:
+        meta = (yaml.safe_load((snapshot_dir / "trip.yaml").read_text(encoding="utf-8")) or {}).get(
+            "trip", {}
+        )
+        recommended = detect_map_provider(
+            meta.get("primary_destination", ""),
+            meta.get("timezone_default", "UTC"),
+        )
+    except Exception:  # noqa: BLE001 - fall back to Google on any read/parse issue
+        recommended = "google"
+
+    if recommended == "amap" and settings.has_amap_key:
+        provider: Literal["google", "amap"] = "amap"
+    elif settings.has_maps_key:
+        provider = "google"
+    else:
+        provider = "amap"
+    return backfill_snapshot(snapshot_dir, provider=provider)
 
 
 def main() -> None:

@@ -153,7 +153,7 @@ def fetch_amap_route(
         return None
 
     try:
-        import polyline as _polyline_lib  # type: ignore[import-not-found]
+        import polyline as _polyline_lib
 
         encoded = _polyline_lib.encode(coords)
     except ImportError:

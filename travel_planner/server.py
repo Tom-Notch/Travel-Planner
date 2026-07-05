@@ -131,43 +131,46 @@ app.add_middleware(
 def _load_active() -> Trip:
     snap_dir = active_snapshot_dir()
     # Auto-fetch real road routes for any transit item that lacks a polyline.
-    # Runs before load_trip() so the Pydantic models see complete geometry.
-    settings = Settings()
-    if settings.has_maps_key or settings.has_amap_key:
-        try:
-            from travel_planner.polyline_backfill import backfill_snapshot
-
-            # Choose routing provider per trip: Amap for China (Google
-            # Directions returns ZERO_RESULTS there and would wipe good routes),
-            # Google elsewhere; fall back to whichever key exists.
-            recommended = "google"
-            try:
-                import yaml as _yaml
-
-                meta = (
-                    _yaml.safe_load((snap_dir / "trip.yaml").read_text(encoding="utf-8")) or {}
-                ).get("trip", {})
-                recommended = detect_map_provider(
-                    meta.get("primary_destination", ""),
-                    meta.get("timezone_default", "UTC"),
-                )
-            except Exception:
-                recommended = "google"
-            if recommended == "amap" and settings.has_amap_key:
-                route_provider: Literal["google", "amap"] = "amap"
-            elif settings.has_maps_key:
-                route_provider = "google"
-            else:
-                route_provider = "amap"
-            filled, skipped = backfill_snapshot(snap_dir, provider=route_provider)
-            if filled:
-                print(f"[server] auto-backfilled {filled} polyline(s)", file=sys.stderr)
-        except Exception as exc:
-            print(f"[server] backfill skipped: {exc}", file=sys.stderr)
+    # Runs before load_trip() so the Pydantic models see complete geometry
+    # (Amap for China, Google elsewhere — the choice lives in auto_backfill).
     try:
-        return load_trip(snap_dir)
+        from travel_planner.polyline_backfill import auto_backfill
+
+        filled, _skipped = auto_backfill(snap_dir)
+        if filled:
+            print(f"[server] auto-backfilled {filled} polyline(s)", file=sys.stderr)
+    except Exception as exc:  # noqa: BLE001 - backfill is best-effort on load
+        print(f"[server] backfill skipped: {exc}", file=sys.stderr)
+    # Stitch a real driving route between every consecutive stop pair that no
+    # explicit leg bridges, so the map connects the whole itinerary. Cache hits
+    # cost nothing — steady-state loads make zero network calls.
+    try:
+        from travel_planner.connections import stitch_connections
+
+        fetched, _needed = stitch_connections(snap_dir)
+        if fetched:
+            print(f"[server] stitched {fetched} connection route(s)", file=sys.stderr)
+    except Exception as exc:  # noqa: BLE001 - stitching is best-effort on load
+        print(f"[server] connection stitch skipped: {exc}", file=sys.stderr)
+    try:
+        trip = load_trip(snap_dir)
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
+    # Hydrate synthetic connection legs from the cache (additive map geometry;
+    # never touches the itinerary list).
+    try:
+        from travel_planner.connections import (
+            attach_connections,
+            infer_teleport_endpoints,
+        )
+
+        # Link city clusters: give inter-city train/flight legs their endpoints
+        # so they draw as straight teleport lines, then stitch driving routes.
+        infer_teleport_endpoints(trip)
+        attach_connections(trip, snap_dir)
+    except Exception as exc:  # noqa: BLE001 - connections are additive geometry
+        print(f"[server] connection attach skipped: {exc}", file=sys.stderr)
+    return trip
 
 
 @app.get("/api/health")
