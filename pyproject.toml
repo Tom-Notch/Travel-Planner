@@ -25,6 +25,7 @@ dependencies = [
   "python-dateutil>=2.9",
   "geopy>=2.4",
   "ortools>=9.10",
+  "polyline>=2.0",
 ]
 
 [project.optional-dependencies]

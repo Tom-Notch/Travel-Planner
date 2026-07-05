@@ -10,11 +10,14 @@ import { StreetViewPanel } from "./StreetViewPanel";
 import {
   buildTripGeometry,
   computeCandidatePins,
+  computeFloatingTeleportLabels,
   computeSelectedFocus,
   computeSelectedPlaceContext,
   formatDurationMinutes,
   type LatLng,
   type RenderedMarker,
+  segmentGlyph,
+  visibleMidpoint,
 } from "@/lib/trip-geometry";
 import type { Day, Place, Trip } from "@/lib/types";
 import { useUIStore } from "@/stores/ui";
@@ -100,50 +103,11 @@ function flyTo(
   cancelRef.current = requestAnimationFrame(step);
 }
 
-/**
- * Find a label position on the visible portion of a polyline path.
- *
- * Walks consecutive points, tracks runs of "inside-viewport" points, and
- * returns the midpoint of the longest visible run. If no point is inside the
- * current viewport, returns null (caller should hide the label).
- */
-function visibleLabelPosition(
-  path: LatLng[],
-  bounds: google.maps.LatLngBounds | null,
-): LatLng | null {
-  if (path.length === 0) return null;
-  if (!bounds) {
-    return path[Math.floor(path.length / 2)];
-  }
-
-  const runs: { start: number; end: number }[] = [];
-  let runStart = -1;
-  for (let i = 0; i < path.length; i++) {
-    const inside = bounds.contains(path[i]);
-    if (inside && runStart < 0) {
-      runStart = i;
-    }
-    if (runStart >= 0 && (!inside || i === path.length - 1)) {
-      const end = inside ? i : i - 1;
-      if (end >= runStart) runs.push({ start: runStart, end });
-      runStart = -1;
-    }
-  }
-  if (runs.length === 0) return null;
-
-  let best = runs[0];
-  for (const r of runs) {
-    if (r.end - r.start > best.end - best.start) best = r;
-  }
-  const mid = Math.floor((best.start + best.end) / 2);
-  return path[mid];
-}
-
 interface SegmentLabel {
   itemId: string;
   position: LatLng;
   text: string;
-  isFlight: boolean;
+  glyph: string;
   color: string;
 }
 
@@ -271,25 +235,37 @@ export function TripMap({ trip, apiKey }: Props) {
     return result;
   }, [markers, map, isLoaded, mapBounds]);
 
-  // Duration labels — only show on the expanded day (option B per user spec).
+  // Per-leg travel-time labels — always visible (not just on a focused day), at
+  // the geometric MIDDLE of the on-screen stretch of each route, repositioning
+  // as the viewport changes. Identical behavior to the Amap renderer.
   const segmentLabels: SegmentLabel[] = useMemo(() => {
-    if (!focusDay) return [];
     const out: SegmentLabel[] = [];
+    const inside = mapBounds ? (p: LatLng) => mapBounds.contains(p) : null;
     for (const s of segments) {
       const text = formatDurationMinutes(s.durationMinutes);
       if (!text) continue;
-      const pos = visibleLabelPosition(s.path, mapBounds);
+      const pos = visibleMidpoint(s.path, inside);
       if (!pos) continue;
       out.push({
         itemId: s.itemId,
         position: pos,
         text,
-        isFlight: s.isFlight,
+        glyph: segmentGlyph(s),
         color: s.color,
       });
     }
+    // Floating labels for undrawn teleport legs (arrival flight / train out).
+    for (const fl of computeFloatingTeleportLabels(trip)) {
+      out.push({
+        itemId: fl.itemId,
+        position: fl.position,
+        text: fl.text,
+        glyph: fl.glyph,
+        color: fl.color,
+      });
+    }
     return out;
-  }, [focusDay, segments, mapBounds]);
+  }, [segments, mapBounds, trip]);
 
   const markerLabels: MarkerLabel[] = useMemo(() => {
     if (!focusDay) return [];
@@ -538,12 +514,18 @@ export function TripMap({ trip, apiKey }: Props) {
             path={s.path}
             options={{
               strokeColor: s.color,
-              strokeOpacity: s.isFlight ? 0.7 : 0.95,
-              strokeWeight: s.isFlight ? 7 : 9,
+              // Both road and teleport legs are a solid colored base line with
+              // flowing white chevrons on top (matches the Amap renderer);
+              // teleport legs are just lighter/thinner. Flights bow along a
+              // great circle.
+              strokeOpacity: s.isTeleport ? 0.6 : 0.95,
+              strokeWeight: s.isTeleport ? 6 : 9,
               geodesic: s.isFlight,
             }}
             onLoad={(line) => {
               line.setOptions({
+                // Flowing white chevrons, like Google Directions — identical
+                // shape/spacing to the Amap canvas chevrons.
                 icons: [
                   {
                     icon: {
@@ -554,7 +536,7 @@ export function TripMap({ trip, apiKey }: Props) {
                       scale: 1,
                     },
                     offset: "0px",
-                    repeat: s.isFlight ? "30px" : "16px",
+                    repeat: "16px",
                   },
                 ],
               });
@@ -585,8 +567,7 @@ export function TripMap({ trip, apiKey }: Props) {
                 transition: "transform 120ms ease",
               }}
             >
-              {label.isFlight ? "✈ " : "🚗 "}
-              {label.text}
+              {label.glyph} {label.text}
             </div>
           </OverlayView>
         ))}

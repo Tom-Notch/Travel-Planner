@@ -121,6 +121,66 @@ def init(
 
 
 @app.command()
+def verify(
+    strict: bool = typer.Option(
+        True,
+        "--strict/--no-strict",
+        help="Exit non-zero when any surface leg lacks a real route.",
+    ),
+) -> None:
+    """Prove every drawn connection is a real route (no straight-line fakes).
+
+    Plane / train / subway are exempt (teleport modes). Every other transit leg
+    must carry a real routed polyline whose endpoints match its places.
+    """
+    from travel_planner.route_guarantee import verify_snapshot_routes
+
+    snapshot_dir = active_snapshot_dir()
+    violations = verify_snapshot_routes(snapshot_dir)
+    if not violations:
+        console.print("[green]✓[/] route guarantee: every surface leg has a real route.")
+        return
+    console.print(
+        f"[red]✗ route guarantee failed — {len(violations)} leg(s) without a real route:[/]"
+    )
+    for v in violations:
+        console.print(f"  [red]•[/] {v}")
+    if strict:
+        raise typer.Exit(1)
+
+
+def _stitch_connections(snapshot_dir: Path) -> None:
+    """Fetch + cache a real driving route for every consecutive stop pair.
+
+    Best-effort: any pair that can't be routed is left for the guarantee below
+    to surface as a hard failure.
+    """
+    try:
+        from travel_planner.connections import stitch_connections
+
+        fetched, needed = stitch_connections(snapshot_dir)
+        if needed:
+            console.print(f"[dim]connections: {fetched} newly stitched, {needed} total needed[/]")
+    except Exception as exc:  # noqa: BLE001 - surfaced by the guarantee below
+        console.print(f"[yellow]connection stitch skipped: {exc}[/]")
+
+
+def _enforce_route_guarantee(snapshot_dir: Path) -> None:
+    """Hard-fail if any surface leg would render as a straight-line fake."""
+    from travel_planner.route_guarantee import verify_snapshot_routes
+
+    violations = verify_snapshot_routes(snapshot_dir)
+    if violations:
+        console.print(
+            f"[red]✗ route guarantee failed — {len(violations)} leg(s) without a real route:[/]"
+        )
+        for v in violations:
+            console.print(f"  [red]•[/] {v}")
+        console.print("[yellow]Fix by running the polyline backfill, then retry.[/]")
+        raise typer.Exit(1)
+
+
+@app.command()
 def build(
     open_browser: bool = typer.Option(False, "--open"),
 ) -> None:
@@ -128,6 +188,8 @@ def build(
     from travel_planner.render.builder import build_static
 
     snapshot_dir = active_snapshot_dir()
+    _stitch_connections(snapshot_dir)
+    _enforce_route_guarantee(snapshot_dir)
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     build_static(snapshot_dir, OUTPUT_DIR)
     console.print(f"[green]✓[/] Built {OUTPUT_DIR}/index.html")
@@ -145,6 +207,17 @@ def serve(
 ) -> None:
     """Start FastAPI server + Astro dev server. UI at http://127.0.0.1:8787."""
     s = Settings()
+    # Backfill real routes, then hard-fail if any surface leg is still a fake
+    # straight line — a plan never gets served with an unreal connection.
+    snapshot_dir = active_snapshot_dir()
+    try:
+        from travel_planner.polyline_backfill import auto_backfill
+
+        auto_backfill(snapshot_dir)
+    except Exception as exc:  # noqa: BLE001 - surfaced by the guarantee below
+        console.print(f"[yellow]route backfill skipped: {exc}[/]")
+    _stitch_connections(snapshot_dir)
+    _enforce_route_guarantee(snapshot_dir)
     console.print(
         f"[green]✓[/] starting backend at http://{s.TRAVEL_PLANNER_HOST}:{s.TRAVEL_PLANNER_PORT}"
     )

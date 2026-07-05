@@ -2,11 +2,22 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { wgs84ToGcj02 } from "@/lib/coords";
 import {
+  type LngLat,
+  pixelCumulative,
+  resamplePath,
+  sampleChevron,
+  type XY,
+} from "@/lib/flow-line";
+import {
   buildTripGeometry,
   computeCandidatePins,
+  computeFloatingTeleportLabels,
   computeSelectedFocus,
   type CoordSystem,
+  formatDurationMinutes,
   type LatLng,
+  segmentGlyph,
+  visibleMidpoint,
 } from "@/lib/trip-geometry";
 import type { Day, Place, Trip } from "@/lib/types";
 import { useUIStore } from "@/stores/ui";
@@ -121,6 +132,33 @@ function makeMarkerEl(
   return el;
 }
 
+function makeSegLabelEl(
+  text: string,
+  color: string,
+  glyph: string,
+): HTMLDivElement {
+  const el = document.createElement("div");
+  el.textContent = `${glyph} ${text}`;
+  Object.assign(el.style, {
+    display: "inline-flex",
+    alignItems: "center",
+    padding: "1px 6px",
+    borderRadius: "9999px",
+    background: "rgba(255,255,255,0.94)",
+    color,
+    border: `1px solid ${color}`,
+    fontSize: "10px",
+    fontWeight: "600",
+    lineHeight: "1.4",
+    whiteSpace: "nowrap",
+    boxShadow: "0 1px 2px rgba(0,0,0,0.18)",
+    fontVariantNumeric: "tabular-nums",
+    pointerEvents: "none",
+    userSelect: "none",
+  } as Partial<CSSStyleDeclaration>);
+  return el;
+}
+
 function makeCandidateEl(name: string): HTMLDivElement {
   const el = document.createElement("div");
   el.title = name;
@@ -136,20 +174,167 @@ function makeCandidateEl(name: string): HTMLDivElement {
   return el;
 }
 
-function makeArrowEl(): HTMLDivElement {
-  const el = document.createElement("div");
-  // Small white chevron pointing up (north); rotated per heading via setAngle.
-  el.innerHTML =
-    '<svg width="12" height="12" viewBox="-6 -6 12 12" aria-hidden="true">' +
-    '<path d="M -3.2,2.4 L 0,-3.2 L 3.2,2.4" fill="none" stroke="#ffffff" ' +
-    'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-  Object.assign(el.style, {
-    width: "12px",
-    height: "12px",
-    pointerEvents: "none",
-    filter: "drop-shadow(0 0 1px rgba(0,0,0,0.6))",
-  } as Partial<CSSStyleDeclaration>);
-  return el;
+// --- Flowing-chevron animation ---------------------------------------------
+// A canvas overlay draws white chevrons in SCREEN-PIXEL space, exactly like
+// Google Directions: chevrons repeat every FLOW_SPACING_PX pixels and slide at
+// FLOW_SPEED_PX_PER_MS pixels/ms. Because both spacing and speed are in pixels,
+// the flow keeps a constant on-screen cadence at every zoom level — the
+// zoom-adaptive behavior Amap's geo-space lines could never match.
+// Match Google Directions' chevron symbol exactly: the SVG path
+// "M -2,1.5 L 0,-2 L 2,1.5" repeated every 16px, animated in pixels. Its shape
+// is tip forward 2, arms back 1.5 and ±2 to the side, scaled up slightly for
+// legibility on the Amap raster; stroke ~1.8px white, no heavy shadow.
+const FLOW_SPACING_PX = 16; // Google's repeat distance
+const FLOW_SPEED_PX_PER_MS = 0.011; // ~11 px/s, Google's flow pace
+const FLOW_CHEVRON_SCALE = 1.6; // multiplier on the unit chevron
+const FLOW_CHEVRON_WIDTH = 1.9; // stroke width, px
+const FLOW_MAX_VERTICES = 256; // resample cap per route (base line + chevrons share it)
+const FLOW_CULL_MARGIN = 60; // px slack before a route is skipped off-screen
+
+function pixelOf(map: any, ll: any): XY {
+  const p = map.lngLatToContainer(ll);
+  const x = typeof p.getX === "function" ? p.getX() : p.x;
+  const y = typeof p.getY === "function" ? p.getY() : p.y;
+  return [x, y];
+}
+
+function drawChevron(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angle: number,
+  scale: number,
+): void {
+  const fx = Math.cos(angle); // forward (direction of travel)
+  const fy = Math.sin(angle);
+  const px = -fy; // perpendicular
+  const py = fx;
+  // Google symbol points relative to the on-line anchor: tip +2 forward, arms
+  // -1.5 back and ±2 sideways.
+  const tipX = x + fx * 2 * scale;
+  const tipY = y + fy * 2 * scale;
+  const backFX = x - fx * 1.5 * scale;
+  const backFY = y - fy * 1.5 * scale;
+  ctx.beginPath();
+  ctx.moveTo(backFX + px * 2 * scale, backFY + py * 2 * scale);
+  ctx.lineTo(tipX, tipY);
+  ctx.lineTo(backFX - px * 2 * scale, backFY - py * 2 * scale);
+  ctx.stroke();
+}
+
+/**
+ * Draw every route — its colored base line AND the flowing white chevrons — on
+ * a single `AMap.CustomLayer` canvas that lives INSIDE the map's layer stack.
+ * Because the chevrons are painted on the same layer as their line (and that
+ * layer sits above the tiles but below the marker/bubble DOM), a chevron can
+ * never float above the route it belongs to, above a duration bubble, or above
+ * the provider toggle — it is bound to its route, exactly like Google's icons.
+ *
+ * The layer is added to the map (so AMap positions/redraws it on pan-zoom) and
+ * an rAF loop drives the flow animation by re-rendering each frame.
+ */
+function startChevronFlow(
+  AMap: any,
+  map: any,
+  flowSegsRef: { current: { lls: any[]; color: string; teleport: boolean }[] },
+  rafRef: { current: number | null },
+  layerRef: { current: any },
+): void {
+  if (rafRef.current != null) {
+    cancelAnimationFrame(rafRef.current);
+    rafRef.current = null;
+  }
+  if (layerRef.current) {
+    map.remove(layerRef.current);
+    layerRef.current = null;
+  }
+
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+
+  const draw = (): void => {
+    const size = map.getSize();
+    const w =
+      typeof size.getWidth === "function" ? size.getWidth() : size.width;
+    const h =
+      typeof size.getHeight === "function" ? size.getHeight() : size.height;
+    const dpr = window.devicePixelRatio || 1;
+    if (
+      canvas.width !== Math.round(w * dpr) ||
+      canvas.height !== Math.round(h * dpr)
+    ) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      canvas.style.width = `${w}px`;
+      canvas.style.height = `${h}px`;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    const offset = (performance.now() * FLOW_SPEED_PX_PER_MS) % FLOW_SPACING_PX;
+    for (const seg of flowSegsRef.current) {
+      const pts: XY[] = new Array(seg.lls.length);
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (let i = 0; i < seg.lls.length; i += 1) {
+        const xy = pixelOf(map, seg.lls[i]);
+        pts[i] = xy;
+        if (xy[0] < minX) minX = xy[0];
+        if (xy[0] > maxX) maxX = xy[0];
+        if (xy[1] < minY) minY = xy[1];
+        if (xy[1] > maxY) maxY = xy[1];
+      }
+      if (
+        maxX < -FLOW_CULL_MARGIN ||
+        minX > w + FLOW_CULL_MARGIN ||
+        maxY < -FLOW_CULL_MARGIN ||
+        minY > h + FLOW_CULL_MARGIN
+      ) {
+        continue;
+      }
+      // Colored route body, then chevrons on top — same layer, so the chevrons
+      // ride inside their own line.
+      ctx.globalAlpha = seg.teleport ? 0.6 : 0.92;
+      ctx.strokeStyle = seg.color;
+      ctx.lineWidth = seg.teleport ? 6 : 9;
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i += 1) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.stroke();
+
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = "rgba(255,255,255,0.95)";
+      ctx.lineWidth = FLOW_CHEVRON_WIDTH;
+      const { cum, total } = pixelCumulative(pts);
+      for (let d = offset; d < total; d += FLOW_SPACING_PX) {
+        const s = sampleChevron(pts, cum, d);
+        if (s) drawChevron(ctx, s.x, s.y, s.angle, FLOW_CHEVRON_SCALE);
+      }
+    }
+    ctx.globalAlpha = 1;
+  };
+
+  // zIndex above the base tiles/roads but BELOW Amap's marker DOM pane, which
+  // sits at z-index 120 and holds every numbered stop + duration bubble. 50
+  // keeps the route/chevrons over the map but under all markers and bubbles.
+  const layer = new AMap.CustomLayer(canvas, {
+    zIndex: 50,
+    alwaysRender: true,
+  });
+  layer.render = draw;
+  map.add(layer);
+  layerRef.current = layer;
+
+  const tick = (): void => {
+    draw();
+    rafRef.current = requestAnimationFrame(tick);
+  };
+  rafRef.current = requestAnimationFrame(tick);
 }
 
 export function AmapTripMap({ trip, apiKey }: Props) {
@@ -166,8 +351,21 @@ export function AmapTripMap({ trip, apiKey }: Props) {
   const fitTargetsRef = useRef<any[]>([]);
   // itemId → route polyline, for fitting the view to a selected leg.
   const segByItemRef = useRef<Map<string, any>>(new Map());
-  // requestAnimationFrame id for the moving direction arrows.
-  const animRef = useRef<number | null>(null);
+  // Flowing-chevron animation: a canvas overlay + rAF that draws white
+  // Google-style chevrons in screen-pixel space (zoom-adaptive) over each road
+  // route. flowSegsRef holds the resampled Amap LngLat objects to project.
+  const flowRafRef = useRef<number | null>(null);
+  // The route + chevrons live on an AMap.CustomLayer inside the map's own layer
+  // stack (above tiles, below markers/bubbles/UI), so chevrons are bound to
+  // their route and can never float over the toggle, cards, or bubbles.
+  const chevronLayerRef = useRef<any>(null);
+  const flowSegsRef = useRef<
+    { lls: any[]; color: string; teleport: boolean }[]
+  >([]);
+  // Travel-time labels that reposition to the visible middle of their route as
+  // the map pans/zooms (like Google): each holds its marker + the route's GCJ
+  // path to recompute the visible midpoint against the current viewport.
+  const segLabelsRef = useRef<{ marker: any; gcjPath: LatLng[] }[]>([]);
 
   const focusDay: Day | null = useMemo(() => {
     if (!expandedDayDate) return null;
@@ -245,8 +443,23 @@ export function AmapTripMap({ trip, apiKey }: Props) {
       mapStyle: "amap://styles/normal",
     });
     mapRef.current = map;
+    // ONE persistent chevron layer + animation for the map's whole lifetime.
+    // Rebuilds only swap the data in flowSegsRef; we never recreate the layer,
+    // so there's never an orphaned canvas left frozen on screen (that stale
+    // canvas was the "ghost" of the full route that lingered when zooming).
+    if (AMap.CustomLayer) {
+      startChevronFlow(AMap, map, flowSegsRef, flowRafRef, chevronLayerRef);
+    }
     setMapReady(true);
     return () => {
+      if (flowRafRef.current != null) {
+        cancelAnimationFrame(flowRafRef.current);
+        flowRafRef.current = null;
+      }
+      if (chevronLayerRef.current) {
+        map.remove(chevronLayerRef.current);
+        chevronLayerRef.current = null;
+      }
       map.destroy?.();
       mapRef.current = null;
       setMapReady(false);
@@ -258,147 +471,111 @@ export function AmapTripMap({ trip, apiKey }: Props) {
     const map = mapRef.current;
     if (!AMap || !map || !mapReady) return;
 
-    if (animRef.current != null) {
-      cancelAnimationFrame(animRef.current);
-      animRef.current = null;
-    }
     if (overlaysRef.current.length) map.remove(overlaysRef.current);
     overlaysRef.current = [];
     fitTargetsRef.current = [];
     segByItemRef.current = new Map();
 
     // Route polylines are stored as WGS-84 and shifted to GCJ-02 for Amap.
+    // Both road routes and teleport legs (plane/train) get flowing chevrons; the
+    // difference is only the base line under them — a road is a heavier solid
+    // body, a teleport leg a lighter thinner solid line (no ugly dashes).
+    //
+    // The base line and the chevrons are drawn from the SAME resampled points,
+    // so the chevrons ride exactly inside the line at every zoom level (drawing
+    // the base from the full-detail path while sampling chevrons from a
+    // reduced one made them drift off the curve when zoomed in). The line is
+    // also wide enough that the chevrons sit inside it, like Google.
+    const flowSegs: { lls: any[]; color: string; teleport: boolean }[] = [];
+    const segLabels: { marker: any; gcjPath: LatLng[] }[] = [];
     for (const seg of segments) {
       const path = seg.path.map((p) => toLngLat(toGcj(p, seg.coordSystem)));
-      const line = new AMap.Polyline({
-        path,
-        strokeColor: seg.color,
-        strokeOpacity: seg.isFlight ? 0.7 : 0.95,
-        strokeWeight: seg.isFlight ? 7 : 9,
-        lineJoin: "round",
-        lineCap: "round",
+      if (path.length < 2) continue;
+      const resampled = resamplePath(path as LngLat[], FLOW_MAX_VERTICES);
+      // The visible line is drawn on the chevron CustomLayer; this polyline is
+      // invisible and kept only as a fit/selection handle (setFitView + the
+      // selected-leg camera use its bounds).
+      const base = new AMap.Polyline({
+        path: resampled,
+        strokeOpacity: 0,
+        strokeWeight: 10,
         zIndex: 40,
       });
-      map.add(line);
-      overlaysRef.current.push(line);
-      fitTargetsRef.current.push(line);
-      segByItemRef.current.set(seg.itemId, line);
+      map.add(base);
+      overlaysRef.current.push(base);
+      fitTargetsRef.current.push(base);
+      segByItemRef.current.set(seg.itemId, base);
+      flowSegs.push({
+        lls: resampled.map(([lng, lat]) => new AMap.LngLat(lng, lat)),
+        color: seg.color,
+        teleport: seg.isTeleport,
+      });
+
+      // Per-leg travel-time label — always visible, at the geometric MIDDLE of
+      // the route (never an endpoint), repositioned to the visible middle as
+      // the map moves (see repositionSegLabels). glyph is mode-aware.
+      const durText = formatDurationMinutes(seg.durationMinutes);
+      if (durText) {
+        const gcjPath: LatLng[] = resampled.map(([lng, lat]) => ({ lat, lng }));
+        const mid = visibleMidpoint(gcjPath, null) ?? gcjPath[0];
+        const label = new AMap.Marker({
+          position: [mid.lng, mid.lat],
+          content: makeSegLabelEl(durText, seg.color, segmentGlyph(seg)),
+          anchor: "center",
+          zIndex: 90,
+          bubble: true,
+        });
+        map.add(label);
+        overlaysRef.current.push(label);
+        segLabels.push({ marker: label, gcjPath });
+      }
     }
 
-    // Flowing white chevrons along each driving route — pixel-based animation
-    // that mirrors Google's repeating-arrow icon style.  All spacing and
-    // speed are in SCREEN pixels so the visual is identical at every zoom,
-    // just like Google's polyline `icons[0].offset` + `repeat: "16px"`.
-    try {
-      const SPACING_PX = 16; // Google: repeat "16px"
-      const SPEED_PX_PER_S = 10; // Google: 0.3px/30ms ≈ 10px/s
-      const WRAP_PX = 32; // 2× spacing for seamless loop
-      const TICK_MS = 30;
-
-      type Seg = {
-        pts: [number, number][]; // [lng, lat] path in GCJ-02
-        arrows: { marker: any }[];
-      };
-      const segs: Seg[] = [];
-      for (const seg of segments) {
-        if (seg.isFlight) continue;
-        const pts = seg.path.map((p) => toLngLat(toGcj(p, seg.coordSystem)));
-        if (pts.length < 2) continue;
-        segs.push({ pts, arrows: [] });
-      }
-
-      if (segs.length) {
-        // Interpolate at pixel-distance d along the projected pixel path.
-        const interpPx = (
-          pxPath: { x: number; y: number }[],
-          cum: number[],
-          d: number,
-        ): { x: number; y: number; angle: number } => {
-          let i = 1;
-          while (i < cum.length && cum[i] < d) i++;
-          if (i >= pxPath.length) i = pxPath.length - 1;
-          const segLen = cum[i] - cum[i - 1] || 1;
-          const local = Math.max(0, Math.min(1, (d - cum[i - 1]) / segLen));
-          const p0 = pxPath[i - 1];
-          const p1 = pxPath[i];
-          const x = p0.x + (p1.x - p0.x) * local;
-          const y = p0.y + (p1.y - p0.y) * local;
-          // Screen y is inverted (down = +y), so north = −y.
-          // atan2(Δx, −Δy) → degrees clockwise from north, matching setAngle.
-          const angle =
-            (Math.atan2(p1.x - p0.x, -(p1.y - p0.y)) * 180) / Math.PI;
-          return { x, y, angle };
-        };
-
-        let pxOffset = 0;
-        let lastUpdate = performance.now();
-
-        const tick = (now: number) => {
-          if (now - lastUpdate >= TICK_MS) {
-            const dt = (now - lastUpdate) / 1000;
-            lastUpdate = now;
-            pxOffset = (pxOffset + SPEED_PX_PER_S * dt) % WRAP_PX;
-
-            for (const sg of segs) {
-              // Project geographic path → pixel coordinates at current zoom.
-              const pxPath = sg.pts.map((p) => {
-                const px = map.lngLatToContainer(p);
-                return { x: (px as any).x, y: (px as any).y };
-              });
-
-              // Cumulative pixel distances.
-              const cum = [0];
-              let total = 0;
-              for (let i = 1; i < pxPath.length; i++) {
-                total += Math.hypot(
-                  pxPath[i].x - pxPath[i - 1].x,
-                  pxPath[i].y - pxPath[i - 1].y,
-                );
-                cum.push(total);
-              }
-
-              const need =
-                total > 0 ? Math.max(1, Math.ceil(total / SPACING_PX)) : 0;
-
-              // Grow arrow pool on demand (lazy, no pre-allocation).
-              while (sg.arrows.length < need) {
-                const marker = new AMap.Marker({
-                  position: sg.pts[0],
-                  content: makeArrowEl(),
-                  anchor: "center",
-                  zIndex: 130,
-                  angle: 0,
-                  clickable: false,
-                  bubble: true,
-                });
-                map.add(marker);
-                overlaysRef.current.push(marker);
-                sg.arrows.push({ marker });
-              }
-
-              for (let k = 0; k < sg.arrows.length; k++) {
-                if (k < need) {
-                  const d = (k * SPACING_PX + pxOffset) % total;
-                  const { x, y, angle } = interpPx(pxPath, cum, d);
-                  const ll = map.containerToLngLat(new AMap.Pixel(x, y));
-                  if (ll) {
-                    sg.arrows[k].marker.setPosition(ll);
-                    sg.arrows[k].marker.setAngle(angle);
-                    sg.arrows[k].marker.show();
-                  }
-                } else {
-                  sg.arrows[k].marker.hide();
-                }
-              }
-            }
-          }
-          animRef.current = requestAnimationFrame(tick);
-        };
-        animRef.current = requestAnimationFrame(tick);
-      }
-    } catch {
-      // Best-effort: the static route line is already drawn if this fails.
+    // Floating time labels for undrawn teleport legs (arrival flight / train
+    // out): one in-trip endpoint only, so anchor at the city they touch. Shared
+    // with the Google renderer so both maps show identical bubbles.
+    for (const fl of computeFloatingTeleportLabels(trip)) {
+      const gcj = wgs84ToGcj02(fl.position.lat, fl.position.lng);
+      const label = new AMap.Marker({
+        position: toLngLat(gcj),
+        content: makeSegLabelEl(fl.text, fl.color, fl.glyph),
+        anchor: "center",
+        offset: new AMap.Pixel(0, -26),
+        zIndex: 91,
+        bubble: true,
+      });
+      map.add(label);
+      overlaysRef.current.push(label);
     }
+
+    // Swap the data the persistent chevron layer reads each frame; the layer
+    // and its rAF are owned by the map-init effect, so nothing is recreated.
+    flowSegsRef.current = flowSegs;
+    segLabelsRef.current = segLabels;
+
+    // Reposition each travel-time label to the middle of the route stretch
+    // that's currently on-screen, and hide labels whose route is fully off
+    // screen — the same "smart" behavior Google gets from its viewport bounds.
+    const repositionSegLabels = (): void => {
+      const b = map.getBounds?.();
+      const inside = b
+        ? (p: LatLng) => b.contains(new AMap.LngLat(p.lng, p.lat))
+        : null;
+      for (const { marker, gcjPath } of segLabelsRef.current) {
+        const mid = visibleMidpoint(gcjPath, inside);
+        if (!mid) {
+          marker.hide();
+          continue;
+        }
+        marker.show();
+        marker.setPosition([mid.lng, mid.lat]);
+      }
+    };
+    repositionSegLabels();
+    map.on("mapmove", repositionSegLabels);
+    map.on("zoomchange", repositionSegLabels);
+    map.on("moveend", repositionSegLabels);
+    map.on("zoomend", repositionSegLabels);
 
     // Numbered itinerary markers.
     for (const m of markers) {
@@ -440,11 +617,12 @@ export function AmapTripMap({ trip, apiKey }: Props) {
       map.add(marker);
       overlaysRef.current.push(marker);
     }
+
     return () => {
-      if (animRef.current != null) {
-        cancelAnimationFrame(animRef.current);
-        animRef.current = null;
-      }
+      map.off("mapmove", repositionSegLabels);
+      map.off("zoomchange", repositionSegLabels);
+      map.off("moveend", repositionSegLabels);
+      map.off("zoomend", repositionSegLabels);
     };
   }, [
     AMap,
@@ -455,6 +633,7 @@ export function AmapTripMap({ trip, apiKey }: Props) {
     selectedItemId,
     hoveredItemId,
     setSelectedItem,
+    focusDay,
   ]);
 
   // --- Camera: focus the selection, else fit the whole itinerary ---------

@@ -128,6 +128,10 @@ export interface Day {
   primary_timezone: string;
   pacing?: DayPacing | null;
   items: Item[];
+  // Synthetic driving legs auto-generated between consecutive stops that no
+  // explicit transit item bridges (see travel_planner/connections.py). Drawn on
+  // the map like any routed leg but never listed in the itinerary.
+  connections?: Item[];
   notes: string;
 }
 

@@ -11,10 +11,12 @@ interface AmapPreviewPanelProps {
 }
 
 /**
- * Lightweight preview panel for China-trip map mode.
+ * China-trip preview panel — the domestic counterpart of `StreetViewPanel`.
  *
- * Prefer Baidu Panorama for street-level imagery, then falls back to an Amap
- * POI photo / map link when panorama imagery is unavailable.
+ * Same shape as the Google panel (auto-zoom happens in the map; this shows a
+ * preview image + an interactive link). Backend resolution order is Baidu
+ * Panorama first (kind === "panorama"), then an Amap POI photo. The panel
+ * labels whichever it got and always offers a link out to the interactive map.
  */
 export function AmapPreviewPanel({
   place,
@@ -48,7 +50,7 @@ export function AmapPreviewPanel({
       ? { lat: place.lat, lng: place.lng }
       : null;
   const photoUrl = !failedPhoto ? preview?.image_url || null : null;
-  const isBaiduPanorama = preview?.kind === "panorama";
+  const isPanorama = preview?.kind === "panorama";
   const fallbackMapsUrl = point
     ? `https://uri.amap.com/marker?position=${encodeURIComponent(
         `${point.lng},${point.lat}`,
@@ -60,13 +62,15 @@ export function AmapPreviewPanel({
 
   const panelTitle = title ?? place.name;
   const showPlaceName = title != null && title !== place.name;
+  const badge = isPanorama ? "百度全景" : "高德实拍";
+  const linkLabel = isPanorama ? "打开百度全景" : "在高德地图中查看";
 
   return (
-    <aside className="absolute bottom-3 left-3 right-3 z-10 overflow-hidden rounded-md border border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-zinc-950 sm:bottom-auto sm:left-auto sm:right-4 sm:top-4 sm:w-96">
+    <aside className="absolute bottom-3 left-3 right-3 z-40 overflow-hidden rounded-md border border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-zinc-950 sm:bottom-auto sm:left-auto sm:right-4 sm:top-4 sm:w-96">
       {/* Header */}
       <div className="flex items-center justify-between border-b border-zinc-200 px-3 py-2 dark:border-zinc-800">
         <span className="text-xs font-medium leading-none text-zinc-500">
-          {isBaiduPanorama ? "百度全景 / Panorama" : "国内预览 / Preview"}
+          {isPanorama ? "全景 / Panorama" : "国内预览 / Preview"}
         </span>
         <button
           type="button"
@@ -78,16 +82,32 @@ export function AmapPreviewPanel({
         </button>
       </div>
 
-      {/* POI photo */}
-      <div className="relative aspect-video bg-zinc-100 dark:bg-zinc-900">
+      {/* Preview image (Baidu panorama or Amap POI photo) */}
+      <a
+        href={mapsUrl ?? undefined}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="relative block aspect-video bg-zinc-100 dark:bg-zinc-900"
+      >
         {photoUrl ? (
-          <img
-            key={photoUrl}
-            src={photoUrl}
-            alt={`Photo of ${place.name}`}
-            className="h-full w-full object-cover"
-            onError={() => setFailedPhoto(true)}
-          />
+          <>
+            <img
+              key={photoUrl}
+              src={photoUrl}
+              alt={`Preview of ${place.name}`}
+              className="h-full w-full object-cover"
+              onError={() => setFailedPhoto(true)}
+            />
+            <div className="absolute left-3 top-3 rounded-full bg-white/90 px-2 py-0.5 text-xs font-medium text-zinc-900 shadow-sm">
+              {badge}
+            </div>
+            {mapsUrl && (
+              <div className="absolute bottom-3 right-3 flex items-center gap-1 rounded-full bg-black/70 px-3 py-1 text-xs font-medium text-white">
+                {isPanorama ? "打开全景" : "在高德查看"}
+                <ExternalLink className="size-3" aria-hidden="true" />
+              </div>
+            )}
+          </>
         ) : (
           <div className="flex h-full items-center justify-center px-6 text-center text-sm text-zinc-500 dark:text-zinc-400">
             <div>
@@ -96,7 +116,7 @@ export function AmapPreviewPanel({
             </div>
           </div>
         )}
-      </div>
+      </a>
 
       {/* Info and actions */}
       <div className="p-3">
@@ -117,19 +137,19 @@ export function AmapPreviewPanel({
           )}
         </div>
 
-        <div className="mt-3">
-          {mapsUrl && (
+        {mapsUrl && (
+          <div className="mt-3">
             <a
               href={mapsUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-md bg-red-500 px-3 text-xs font-medium text-white transition-colors hover:bg-red-600"
             >
-              {isBaiduPanorama ? "打开百度全景图" : "在高德地图中查看"}
+              {linkLabel}
               <ExternalLink className="size-3.5" aria-hidden="true" />
             </a>
-          )}
-        </div>
+          </div>
+        )}
         {preview?.message && (
           <div className="mt-2 text-xs leading-5 text-zinc-500 dark:text-zinc-400">
             {preview.message}
