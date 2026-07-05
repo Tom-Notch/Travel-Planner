@@ -15,7 +15,7 @@ import subprocess
 from dataclasses import asdict, dataclass
 from datetime import date, time
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlencode
 
 import httpx
@@ -24,7 +24,11 @@ from jinja2 import Environment
 from travel_planner.config import CACHE_DIR, OUTPUT_DIR, Settings
 from travel_planner.models import Day, Item, ItemType, Place, Reservation, Trip
 from travel_planner.storage import load_trip
-from travel_planner.street_view import LocationPreviewResolver
+from travel_planner.street_view import (
+    AmapLocationPreviewResolver,
+    BaiduPanoramaPreviewResolver,
+    LocationPreviewResolver,
+)
 
 DAY_COLORS = [
     "#2563eb",
@@ -89,11 +93,17 @@ def export_pdf(
     include_poi_images: bool = True,
     max_poi_images_per_day: int = 6,
     paper_size: str = DEFAULT_PAPER_SIZE,
+    map_provider: Literal["google", "amap"] = "google",
 ) -> PdfExportResult:
-    """Export the active trip snapshot to a PDF guidebook."""
+    """Export the active trip snapshot to a PDF guidebook.
+
+    Google is the default renderer. Use ``map_provider="amap"`` to render the
+    same guide with Amap screenshots, Amap POI photos, and uri.amap.com links.
+    """
 
     trip = load_trip(snapshot_dir)
     settings = settings or Settings()  # type: ignore[call-arg]
+    provider = map_provider
 
     export_root = OUTPUT_DIR / "pdf"
     assets_dir = export_root / "assets"
@@ -109,11 +119,24 @@ def export_pdf(
         preview_cache.unlink()
     maps_dir.mkdir(parents=True, exist_ok=True)
     poi_dir.mkdir(parents=True, exist_ok=True)
-    preview_resolver = (
-        LocationPreviewResolver(settings.GOOGLE_MAPS_API_KEY)
-        if settings.GOOGLE_MAPS_API_KEY
-        else None
-    )
+
+    # Pick the right resolver & map key for screenshots.
+    if provider == "amap":
+        preview_resolver = (
+            BaiduPanoramaPreviewResolver(settings.BAIDU_MAPS_AK)
+            if settings.has_baidu_panorama_key
+            else AmapLocationPreviewResolver(settings.AMAP_SERVICE_KEY)
+            if settings.has_amap_key
+            else None
+        )
+        map_screenshot_key = settings.AMAP_JS_KEY
+    else:
+        preview_resolver = (
+            LocationPreviewResolver(settings.GOOGLE_MAPS_API_KEY)
+            if settings.GOOGLE_MAPS_API_KEY
+            else None
+        )
+        map_screenshot_key = settings.GOOGLE_MAPS_API_KEY
 
     slug = _slugify(trip.metadata.id or trip.metadata.title)
     pdf_path = output_path or export_root / f"{slug}-guide.pdf"
@@ -125,7 +148,7 @@ def export_pdf(
     map_lookup = {
         spec.id: _relative_asset(Path(spec.output_path), export_root)
         for spec in map_specs
-        if settings.GOOGLE_MAPS_API_KEY
+        if map_screenshot_key
     }
     poi_images = (
         _fetch_poi_images(
@@ -143,25 +166,31 @@ def export_pdf(
         trip,
         map_lookup=map_lookup,
         poi_images=poi_images,
-        maps_enabled=bool(settings.GOOGLE_MAPS_API_KEY),
+        maps_enabled=bool(map_screenshot_key),
         paper_size=paper_size,
         preview_resolver=preview_resolver,
+        provider=provider,
     )
     html_path.write_text(_render_html(context), encoding="utf-8")
 
     render_spec = {
-        "maps": [asdict(spec) for spec in map_specs] if settings.GOOGLE_MAPS_API_KEY else [],
+        "maps": [asdict(spec) for spec in map_specs] if map_screenshot_key else [],
         "htmlPath": str(html_path.resolve()),
         "pdfPath": str(pdf_path.resolve()),
         "paperSize": paper_size,
+        "provider": provider,
     }
     render_spec_path.write_text(json.dumps(render_spec, indent=2), encoding="utf-8")
 
-    _run_pdf_renderer(render_spec_path, settings.GOOGLE_MAPS_API_KEY)
+    _run_pdf_renderer(render_spec_path, map_screenshot_key, provider)
     return PdfExportResult(pdf_path=pdf_path, html_path=html_path, assets_dir=assets_dir)
 
 
-def _run_pdf_renderer(render_spec_path: Path, google_maps_key: str) -> None:
+def _run_pdf_renderer(
+    render_spec_path: Path,
+    map_key: str,
+    provider: Literal["google", "amap"] = "google",
+) -> None:
     script = Path("web") / "scripts" / "render-pdf.mjs"
     if not script.exists():
         raise FileNotFoundError(f"PDF renderer script not found: {script}")
@@ -169,7 +198,10 @@ def _run_pdf_renderer(render_spec_path: Path, google_maps_key: str) -> None:
     if node is None:
         raise RuntimeError("Node.js is required for PDF export.")
     env = os.environ.copy()
-    env["GOOGLE_MAPS_API_KEY"] = google_maps_key
+    if provider == "amap":
+        env["AMAP_JS_KEY"] = map_key
+    else:
+        env["GOOGLE_MAPS_API_KEY"] = map_key
     try:
         subprocess.run(  # noqa: S603
             [node, str(script), "--spec", str(render_spec_path)],
@@ -305,7 +337,10 @@ def _fetch_poi_images(
     trip: Trip,
     poi_dir: Path,
     export_root: Path,
-    preview_resolver: LocationPreviewResolver | None,
+    preview_resolver: LocationPreviewResolver
+    | AmapLocationPreviewResolver
+    | BaiduPanoramaPreviewResolver
+    | None,
     *,
     max_per_day: int,
 ) -> dict[str, str]:
@@ -358,7 +393,11 @@ def _build_html_context(
     poi_images: dict[str, str],
     maps_enabled: bool,
     paper_size: str,
-    preview_resolver: LocationPreviewResolver | None = None,
+    preview_resolver: LocationPreviewResolver
+    | AmapLocationPreviewResolver
+    | BaiduPanoramaPreviewResolver
+    | None = None,
+    provider: str = "google",
 ) -> dict[str, Any]:
     days = []
     for day in trip.days:
@@ -377,6 +416,7 @@ def _build_html_context(
                     trip.places,
                     poi_images,
                     preview_resolver,
+                    provider=provider,
                 ),
             }
         )
@@ -389,9 +429,10 @@ def _build_html_context(
         "overview_map": map_lookup.get("overview"),
         "maps_enabled": maps_enabled,
         "paper_size": paper_size,
+        "provider": provider,
         "days": days,
         "reservations": _reservation_groups(trip.reservations),
-        "place_directory": _place_directory(trip, preview_resolver),
+        "place_directory": _place_directory(trip, preview_resolver, provider=provider),
         "budget_total": _format_money(trip.budget.total_ceiling_usd),
         "generated_at": date.today().isoformat(),
     }
@@ -432,7 +473,11 @@ def _poi_image_context(
     day: Day,
     places: dict[str, Place],
     poi_images: dict[str, str],
-    preview_resolver: LocationPreviewResolver | None,
+    preview_resolver: LocationPreviewResolver
+    | AmapLocationPreviewResolver
+    | BaiduPanoramaPreviewResolver
+    | None,
+    provider: str = "google",
 ) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for place_id in _day_visual_place_ids(day):
@@ -450,7 +495,11 @@ def _poi_image_context(
                     "street_view_url": (
                         lookup.click_url
                         if lookup and lookup.click_url
-                        else _street_view_click_url(place)
+                        else (
+                            _amap_click_url(place)
+                            if provider == "amap"
+                            else _street_view_click_url(place)
+                        )
                     ),
                     "street_view_note": lookup.message if lookup else None,
                     "kind": lookup.kind if lookup else None,
@@ -481,7 +530,11 @@ def _reservation_groups(reservations: list[Reservation]) -> list[dict[str, Any]]
 
 def _place_directory(
     trip: Trip,
-    preview_resolver: LocationPreviewResolver | None,
+    preview_resolver: LocationPreviewResolver
+    | AmapLocationPreviewResolver
+    | BaiduPanoramaPreviewResolver
+    | None,
+    provider: str = "google",
 ) -> list[dict[str, Any]]:
     used_ids = {
         item.place_id
@@ -500,11 +553,11 @@ def _place_directory(
                 "address": p.address,
                 "rating": p.rating,
                 "notes": p.notes,
-                "maps_url": _google_maps_url(p),
+                "maps_url": _amap_maps_url(p) if provider == "amap" else _google_maps_url(p),
                 "street_view_url": (
                     preview.click_url
                     if preview and preview.click_url
-                    else _street_view_click_url(p)
+                    else (_amap_click_url(p) if provider == "amap" else _street_view_click_url(p))
                 ),
                 "street_view_note": preview.message if preview else None,
                 "kind": preview.kind if preview else None,
@@ -520,11 +573,13 @@ def _render_html(context: dict[str, Any]) -> str:
 
 
 def _format_day_heading(value: date) -> str:
-    return value.strftime("%A, %B %-d, %Y")
+    # Build day-of-month without a leading zero portably ("%-d" is Unix-only and
+    # raises ValueError on Windows; "%#d" is Windows-only — avoid both).
+    return f"{value.strftime('%A, %B')} {value.day}, {value.year}"
 
 
 def _short_date(value: date) -> str:
-    return value.strftime("%b %-d, %Y")
+    return f"{value.strftime('%b')} {value.day}, {value.year}"
 
 
 def _format_time(value: time | None) -> str:
@@ -601,6 +656,24 @@ def _street_view_click_url(place: Place) -> str | None:
     )
 
 
+def _amap_click_url(place: Place) -> str | None:
+    """Return a clickable uri.amap.com URL for the POI."""
+    if place.lat is None or place.lng is None:
+        return None
+    return "https://uri.amap.com/marker?" + urlencode(
+        {"position": f"{place.lng},{place.lat}", "name": place.name or "POI"}
+    )
+
+
+def _amap_maps_url(place: Place) -> str | None:
+    """Return an Amap web link for the POI."""
+    if place.lat is None or place.lng is None:
+        return None
+    return "https://uri.amap.com/marker?" + urlencode(
+        {"position": f"{place.lng},{place.lat}", "name": place.name or "POI"}
+    )
+
+
 def _relative_asset(path: Path, root: Path) -> str:
     return path.resolve().relative_to(root.resolve()).as_posix()
 
@@ -613,6 +686,8 @@ def _slugify(value: str) -> str:
 def _preview_kind_label(kind: str | None) -> str | None:
     if kind == "street_view_exact":
         return "Street View"
+    if kind == "panorama":
+        return "百度全景"
     if kind == "street_view_nearest":
         return "Nearest Street View"
     if kind == "place_photo":
@@ -783,7 +858,10 @@ _HTML_TEMPLATE = """<!doctype html>
     {% if overview_map %}
       <img class="map-image" src="{{ overview_map }}" alt="Full trip route overview">
     {% elif not maps_enabled %}
-      <div class="map-missing">Map screenshots require GOOGLE_MAPS_API_KEY.</div>
+      <div class="map-missing">
+        Map screenshots require
+        {% if provider == "amap" %}AMAP_JS_KEY{% else %}GOOGLE_MAPS_API_KEY{% endif %}.
+      </div>
     {% endif %}
     {% if trip.notes %}<p class="notes">{{ trip.notes }}</p>{% endif %}
   </section>
@@ -864,7 +942,9 @@ _HTML_TEMPLATE = """<!doctype html>
                 <strong>{{ poi.name }}</strong>
                 {% if poi.address %}<br><span class="muted">{{ poi.address }}</span>{% endif %}
                 {% if poi.street_view_url %}
-                  <br><a href="{{ poi.street_view_url }}">Street View</a>
+                  <br><a href="{{ poi.street_view_url }}">
+                    {% if provider == "amap" %}高德地图{% else %}Street View{% endif %}
+                  </a>
                 {% endif %}
                 {% if poi.street_view_note %}
                   <br><span class="muted">{{ poi.street_view_note }}</span>
@@ -918,9 +998,15 @@ _HTML_TEMPLATE = """<!doctype html>
           {% endif %}
           {% if place.address %}<div class="muted">{{ place.address }}</div>{% endif %}
           {% if place.notes %}<div class="notes">{{ place.notes }}</div>{% endif %}
-          {% if place.maps_url %}<a href="{{ place.maps_url }}">Google Maps</a>{% endif %}
+          {% if place.maps_url %}
+            <a href="{{ place.maps_url }}">
+              {% if provider == "amap" %}高德地图{% else %}Google Maps{% endif %}
+            </a>
+          {% endif %}
           {% if place.street_view_url %}
-            | <a href="{{ place.street_view_url }}">Street View</a>
+            | <a href="{{ place.street_view_url }}">
+              {% if provider == "amap" %}查看位置{% else %}Street View{% endif %}
+            </a>
           {% endif %}
           {% if place.street_view_note %}
             <div class="muted">{{ place.street_view_note }}</div>
@@ -931,7 +1017,12 @@ _HTML_TEMPLATE = """<!doctype html>
   </section>
 
   <div class="footer">
-    Generated by Travel Planner. Map and Street View imagery from Google when available.
+    Generated by Travel Planner.
+    {% if provider == "amap" %}
+      Map imagery from 高德地图(Amap).
+    {% else %}
+      Map and Street View imagery from Google when available.
+    {% endif %}
   </div>
 </body>
 </html>

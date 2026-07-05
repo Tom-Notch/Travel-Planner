@@ -28,6 +28,7 @@ from travel_planner.models import Place
 
 LocationPreviewKind = Literal[
     "street_view_exact",
+    "panorama",
     "place_photo",
     "street_view_nearest",
     "unavailable",
@@ -59,7 +60,7 @@ class LocationPreview:
 
     @property
     def is_fallback(self) -> bool:
-        return self.kind != "street_view_exact"
+        return self.kind not in ("street_view_exact", "panorama")
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -461,7 +462,13 @@ def _photo_attributions(value: object) -> list[str] | None:
 
 def _preview_from_cache(payload: dict[str, object]) -> LocationPreview | None:
     kind = payload.get("kind")
-    if kind not in ("street_view_exact", "place_photo", "street_view_nearest", "unavailable"):
+    if kind not in (
+        "street_view_exact",
+        "panorama",
+        "place_photo",
+        "street_view_nearest",
+        "unavailable",
+    ):
         return None
 
     requested_lat = payload.get("requested_lat")
@@ -506,7 +513,7 @@ def _is_cache_stale(payload: dict[str, object], kind: LocationPreviewKind) -> bo
     age = datetime.now(UTC) - fetched
     ttl = (
         LocationPreviewResolver._STREET_VIEW_TTL
-        if kind.startswith("street_view")
+        if kind == "panorama" or kind.startswith("street_view")
         else LocationPreviewResolver._PLACE_PHOTO_TTL
     )
     return age > ttl
@@ -588,4 +595,215 @@ def _nearest_message(distance_meters: int | None) -> str:
     return (
         "Street View unavailable at the exact spot; "
         f"using the nearest available panorama {distance_meters} m away."
+    )
+
+
+# ---------------------------------------------------------------------------
+# Baidu Panorama + Amap POI fallback for China trips
+# ---------------------------------------------------------------------------
+
+_BAIDU_PANORAMA_URL = "https://api.map.baidu.com/panorama/v2"
+_AMAP_PLACE_SEARCH_URL = "https://restapi.amap.com/v3/place/text"
+
+
+class BaiduPanoramaPreviewResolver:
+    """Resolve a domestic street-level panorama via Baidu Panorama Static API."""
+
+    def __init__(
+        self,
+        ak: str,
+        *,
+        cache_path: Path = _CACHE_PATH,
+        timeout_s: float = 12.0,
+    ) -> None:
+        self.ak = ak
+        self.cache_path = cache_path
+        self.timeout_s = timeout_s
+
+    def resolve(self, place: Place) -> LocationPreview | None:
+        if not self.ak or place.lat is None or place.lng is None:
+            return None
+
+        requested = LocationPoint(lat=place.lat, lng=place.lng)
+        cache_key = _cache_key(place, requested) + ":baidu-pano"
+        cached = _cache_get(cache_key)
+        if cached is not None:
+            preview = _preview_from_cache(cached)
+            if preview is not None and not _is_cache_stale(cached, preview.kind):
+                return preview
+
+        preview = self._resolve_uncached(place, requested)
+        _cache_set(cache_key, preview.to_dict())
+        return preview
+
+    def _resolve_uncached(self, place: Place, requested: LocationPoint) -> LocationPreview:
+        image_url = baidu_panorama_static_url(requested.lat, requested.lng, self.ak)
+        with httpx.Client(timeout=self.timeout_s, follow_redirects=True) as client:
+            try:
+                resp = client.get(image_url)
+                content_type = resp.headers.get("content-type", "")
+            except httpx.HTTPError:
+                resp = None
+                content_type = ""
+
+        click_url = baidu_panorama_click_url(requested.lat, requested.lng, self.ak)
+        if resp is not None and resp.status_code == 200 and content_type.startswith("image/"):
+            return LocationPreview(
+                requested=requested,
+                kind="panorama",
+                image_url=image_url,
+                click_url=click_url,
+                message="百度全景 / Baidu Panorama",
+                place_photo_url=image_url,
+            )
+
+        return LocationPreview(
+            requested=requested,
+            kind="unavailable",
+            image_url=None,
+            click_url=click_url,
+            message="该地点没有可用百度全景 / No Baidu panorama at this location.",
+        )
+
+
+def baidu_panorama_static_url(lat: float, lng: float, ak: str) -> str:
+    return (
+        _BAIDU_PANORAMA_URL
+        + "?"
+        + urlencode(
+            {
+                "ak": ak,
+                "width": "640",
+                "height": "360",
+                "location": f"{lng},{lat}",
+                "coordtype": "wgs84ll",
+                "fov": "90",
+            }
+        )
+    )
+
+
+def baidu_panorama_click_url(lat: float, lng: float, ak: str) -> str:
+    return (
+        _BAIDU_PANORAMA_URL
+        + "?"
+        + urlencode(
+            {
+                "ak": ak,
+                "width": "1024",
+                "height": "512",
+                "location": f"{lng},{lat}",
+                "coordtype": "wgs84ll",
+                "fov": "180",
+            }
+        )
+    )
+
+
+class AmapLocationPreviewResolver:
+    """Resolve a preview image for a POI via Amap POI text search.
+
+    Amap has no Street View API.  For China trips we fall back to the first
+    photo returned by Amap POI text search, plus a default amap:// map link
+    as the click_url.
+    """
+
+    _PHOTO_TTL = timedelta(days=7)
+
+    def __init__(
+        self,
+        service_key: str,
+        *,
+        cache_path: Path = _CACHE_PATH,
+        timeout_s: float = 12.0,
+    ) -> None:
+        self.service_key = service_key
+        self.cache_path = cache_path
+        self.timeout_s = timeout_s
+
+    def resolve(self, place: Place) -> LocationPreview | None:
+        if not self.service_key or place.lat is None or place.lng is None:
+            return None
+
+        requested = LocationPoint(lat=place.lat, lng=place.lng)
+        cache_key = _cache_key(place, requested) + ":amap"
+        cached = _cache_get(cache_key)
+        if cached is not None:
+            preview = _preview_from_cache(cached)
+            if preview is not None and not _is_cache_stale(cached, preview.kind):
+                return preview
+
+        preview = self._resolve_uncached(place, requested)
+        _cache_set(cache_key, preview.to_dict())
+        return preview
+
+    def _resolve_uncached(self, place: Place, requested: LocationPoint) -> LocationPreview:
+        with httpx.Client(timeout=self.timeout_s, follow_redirects=True) as client:
+            photo_url = self._fetch_amap_poi_photo(client, place)
+            click_url = _amap_click_url(place, requested)
+            if photo_url:
+                return LocationPreview(
+                    requested=requested,
+                    kind="place_photo",
+                    image_url=photo_url,
+                    click_url=click_url,
+                    message="高德 POI 照片 / Amap POI photo (Street View unavailable in China).",
+                    place_photo_url=photo_url,
+                )
+            return LocationPreview(
+                requested=requested,
+                kind="unavailable",
+                image_url=None,
+                click_url=click_url,
+                message="该地点没有高德 POI 照片 / No Amap POI photo for this location.",
+            )
+
+    def _fetch_amap_poi_photo(self, client: httpx.Client, place: Place) -> str | None:
+        """Search Amap POI text API for the first photo URL."""
+        keywords = place.name or ""
+        if not keywords.strip():
+            return None
+
+        params: dict[str, str] = {
+            "key": self.service_key,
+            "keywords": keywords.strip(),
+            "offset": "1",
+            "page": "1",
+            "extensions": "all",  # needed for photos
+            "output": "json",
+        }
+
+        try:
+            resp = client.get(_AMAP_PLACE_SEARCH_URL, params=params, timeout=self.timeout_s)
+            resp.raise_for_status()
+            data = resp.json()
+        except (httpx.HTTPError, ValueError):
+            return None
+
+        if data.get("status") != "1":
+            return None
+
+        pois = data.get("pois") or []
+        if not pois:
+            return None
+
+        first_poi = pois[0]
+        photos = first_poi.get("photos") or []
+        if not isinstance(photos, list) or not photos:
+            return None
+
+        first_photo = photos[0] or {}
+        img_url = first_photo.get("url")
+        if isinstance(img_url, str) and img_url.strip():
+            return img_url.strip()
+
+        return None
+
+
+def _amap_click_url(place: Place, requested: LocationPoint) -> str:
+    """Return a clickable amap:// URL for the POI."""
+    if place.place_url and "google" not in place.place_url:
+        return place.place_url
+    return "https://uri.amap.com/marker?" + urlencode(
+        {"position": f"{requested.lng},{requested.lat}", "name": place.name or "POI"}
     )

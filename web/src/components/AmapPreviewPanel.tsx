@@ -1,0 +1,141 @@
+import { ExternalLink, ImageOff, MapPin, X } from "lucide-react";
+import { useEffect, useState } from "react";
+
+import { api } from "@/lib/api";
+import type { LocationPreview, Place } from "@/lib/types";
+
+interface AmapPreviewPanelProps {
+  place: Place;
+  title?: string;
+  onClose: () => void;
+}
+
+/**
+ * Lightweight preview panel for China-trip map mode.
+ *
+ * Prefer Baidu Panorama for street-level imagery, then falls back to an Amap
+ * POI photo / map link when panorama imagery is unavailable.
+ */
+export function AmapPreviewPanel({
+  place,
+  title,
+  onClose,
+}: AmapPreviewPanelProps) {
+  const [preview, setPreview] = useState<LocationPreview | null | undefined>(
+    undefined,
+  );
+  const [failedPhoto, setFailedPhoto] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setPreview(undefined);
+    setFailedPhoto(false);
+    void api
+      .placePreview(place.id, "amap")
+      .then((data) => {
+        if (!cancelled) setPreview(data ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setPreview(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [place.id]);
+
+  const point =
+    place.lat != null && place.lng != null
+      ? { lat: place.lat, lng: place.lng }
+      : null;
+  const photoUrl = !failedPhoto ? preview?.image_url || null : null;
+  const isBaiduPanorama = preview?.kind === "panorama";
+  const fallbackMapsUrl = point
+    ? `https://uri.amap.com/marker?position=${encodeURIComponent(
+        `${point.lng},${point.lat}`,
+      )}&name=${encodeURIComponent(place.name || "POI")}`
+    : null;
+  const mapsUrl = preview?.click_url ?? fallbackMapsUrl;
+
+  if (!point) return null;
+
+  const panelTitle = title ?? place.name;
+  const showPlaceName = title != null && title !== place.name;
+
+  return (
+    <aside className="absolute bottom-3 left-3 right-3 z-10 overflow-hidden rounded-md border border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-zinc-950 sm:bottom-auto sm:left-auto sm:right-4 sm:top-4 sm:w-96">
+      {/* Header */}
+      <div className="flex items-center justify-between border-b border-zinc-200 px-3 py-2 dark:border-zinc-800">
+        <span className="text-xs font-medium leading-none text-zinc-500">
+          {isBaiduPanorama ? "百度全景 / Panorama" : "国内预览 / Preview"}
+        </span>
+        <button
+          type="button"
+          aria-label="Close panel"
+          onClick={onClose}
+          className="inline-flex size-7 items-center justify-center rounded-full text-zinc-500 transition-colors hover:bg-zinc-100 dark:hover:bg-zinc-800"
+        >
+          <X className="size-3.5" aria-hidden="true" />
+        </button>
+      </div>
+
+      {/* POI photo */}
+      <div className="relative aspect-video bg-zinc-100 dark:bg-zinc-900">
+        {photoUrl ? (
+          <img
+            key={photoUrl}
+            src={photoUrl}
+            alt={`Photo of ${place.name}`}
+            className="h-full w-full object-cover"
+            onError={() => setFailedPhoto(true)}
+          />
+        ) : (
+          <div className="flex h-full items-center justify-center px-6 text-center text-sm text-zinc-500 dark:text-zinc-400">
+            <div>
+              <ImageOff className="mx-auto mb-2 size-5" aria-hidden="true" />
+              {preview === undefined ? "Loading…" : "无全景/照片 / No preview"}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Info and actions */}
+      <div className="p-3">
+        <div className="min-w-0">
+          <h2 className="truncate text-sm font-semibold text-zinc-950 dark:text-zinc-50">
+            {panelTitle}
+          </h2>
+          {showPlaceName && (
+            <div className="mt-0.5 truncate text-xs font-medium text-zinc-600 dark:text-zinc-300">
+              {place.name}
+            </div>
+          )}
+          {place.address && (
+            <div className="mt-1 flex min-w-0 items-start gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
+              <MapPin className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+              <span className="line-clamp-2">{place.address}</span>
+            </div>
+          )}
+        </div>
+
+        <div className="mt-3">
+          {mapsUrl && (
+            <a
+              href={mapsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-md bg-red-500 px-3 text-xs font-medium text-white transition-colors hover:bg-red-600"
+            >
+              {isBaiduPanorama ? "打开百度全景图" : "在高德地图中查看"}
+              <ExternalLink className="size-3.5" aria-hidden="true" />
+            </a>
+          )}
+        </div>
+        {preview?.message && (
+          <div className="mt-2 text-xs leading-5 text-zinc-500 dark:text-zinc-400">
+            {preview.message}
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+}

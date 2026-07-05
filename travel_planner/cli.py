@@ -5,7 +5,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal, cast
 
 import typer
 from dotenv import load_dotenv
@@ -46,6 +46,9 @@ def version() -> None:
     table.add_column("Status")
     pairs = [
         ("GOOGLE_MAPS_API_KEY", bool(s.GOOGLE_MAPS_API_KEY)),
+        ("BAIDU_MAPS_AK", bool(s.BAIDU_MAPS_AK)),
+        ("AMAP_JS_KEY", bool(s.AMAP_JS_KEY)),
+        ("AMAP_SERVICE_KEY", bool(s.AMAP_SERVICE_KEY)),
         ("ANTHROPIC_API_KEY", bool(s.ANTHROPIC_API_KEY)),
         ("DUFFEL_API_KEY_LIVE", bool(s.DUFFEL_API_KEY_LIVE)),
         ("LITEAPI_API_KEY", bool(s.LITEAPI_API_KEY)),
@@ -273,8 +276,8 @@ def export_pdf_command(
         typer.Option(
             "--poi-images/--no-poi-images",
             help=(
-                "Include Google Street View thumbnails for day POIs when "
-                "GOOGLE_MAPS_API_KEY is set."
+                "Include provider-specific POI thumbnails when the selected "
+                "map provider has a service key."
             ),
         ),
     ] = True,
@@ -286,9 +289,20 @@ def export_pdf_command(
             help="Maximum POI thumbnails to include per day.",
         ),
     ] = 6,
+    map_provider: Annotated[
+        str,
+        typer.Option(
+            "--map-provider",
+            help="Map renderer for screenshots and POI previews: google or amap.",
+        ),
+    ] = "google",
 ) -> None:
     """Export the active trip as an A4 PDF guidebook with route screenshots."""
     from travel_planner.exporters.pdf import export_pdf
+
+    if map_provider not in ("google", "amap"):
+        raise typer.BadParameter("--map-provider must be google or amap")
+    provider = cast(Literal["google", "amap"], map_provider)
 
     snapshot_dir = active_snapshot_dir()
     result = export_pdf(
@@ -297,6 +311,7 @@ def export_pdf_command(
         settings=Settings(),
         include_poi_images=poi_images and max_poi_images_per_day > 0,
         max_poi_images_per_day=max_poi_images_per_day,
+        map_provider=provider,
     )
     console.print(f"[green]✓[/] PDF guidebook written to {result.pdf_path}")
     console.print(f"[dim]HTML source: {result.html_path}[/]")

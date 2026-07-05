@@ -5,6 +5,7 @@
 
 import type {
   LocationPreview,
+  MapProvider,
   MapsKeyResponse,
   SnapshotsResponse,
   TripBundle,
@@ -39,8 +40,8 @@ export const api = {
     ),
   mapsKey: () => getJSON<MapsKeyResponse>("/api/maps-key"),
   health: () => getJSON<{ status: string }>("/api/health"),
-  placePreview: (placeId: string) =>
+  placePreview: (placeId: string, provider: MapProvider = "google") =>
     getJSON<LocationPreview | null>(
-      `/api/places/${encodeURIComponent(placeId)}/preview`,
+      `/api/places/${encodeURIComponent(placeId)}/preview?provider=${provider}`,
     ),
 };

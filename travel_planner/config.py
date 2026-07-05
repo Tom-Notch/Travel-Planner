@@ -3,8 +3,80 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_CHINA_KEYWORDS = frozenset(
+    [
+        "china",
+        "中国",
+        "beijing",
+        "shanghai",
+        "shenzhen",
+        "guangzhou",
+        "chengdu",
+        "xi'an",
+        "xian",
+        "guilin",
+        "zhangjiajie",
+        "yunnan",
+        "qinghai",
+        "gansu",
+        "青海",
+        "甘肃",
+        "西宁",
+        "兰州",
+        "敦煌",
+        "张掖",
+        "西藏",
+        "新疆",
+        "四川",
+        "云南",
+        "丽江",
+        "香格里拉",
+        "稻城",
+        "格尔木",
+        "冷湖",
+        "茫崖",
+        "翡翠湖",
+        "门源",
+        "祁连",
+        "青海湖",
+        "茶卡",
+        # Pinyin / English equivalents for the places listed above in Chinese,
+        # so an English-typed Qinghai-Gansu loop ("Zhangye", "Dunhuang", ...)
+        # still resolves to Amap.
+        "xining",
+        "lanzhou",
+        "dunhuang",
+        "zhangye",
+        "tibet",
+        "xinjiang",
+        "sichuan",
+        "lijiang",
+        "shangri-la",
+        "shangrila",
+        "daocheng",
+        "golmud",
+        "menyuan",
+        "qilian",
+        "chaka",
+        "emerald lake",
+        "qinghai lake",
+    ]
+)
+
+
+def detect_map_provider(destination: str, timezone: str = "UTC") -> Literal["google", "amap"]:
+    """Suggest 'amap' for China trips, 'google' for everything else."""
+    if timezone == "Asia/Shanghai":
+        return "amap"
+    dest_lower = destination.lower()
+    for kw in _CHINA_KEYWORDS:
+        if kw.lower() in dest_lower:
+            return "amap"
+    return "google"
 
 
 class Settings(BaseSettings):
@@ -17,8 +89,15 @@ class Settings(BaseSettings):
         case_sensitive=False,
     )
 
-    # Maps + places
+    # Maps + places (Google)
     GOOGLE_MAPS_API_KEY: str = ""
+
+    # 百度全景静态图 — domestic street-level panorama previews
+    BAIDU_MAPS_AK: str = ""
+
+    # 高德地图 (Amap) — optional alternative for China trips
+    AMAP_JS_KEY: str = ""
+    AMAP_SERVICE_KEY: str = ""
 
     # LLM polish (optional)
     ANTHROPIC_API_KEY: str = ""
@@ -36,6 +115,14 @@ class Settings(BaseSettings):
     @property
     def has_maps_key(self) -> bool:
         return bool(self.GOOGLE_MAPS_API_KEY)
+
+    @property
+    def has_baidu_panorama_key(self) -> bool:
+        return bool(self.BAIDU_MAPS_AK)
+
+    @property
+    def has_amap_key(self) -> bool:
+        return bool(self.AMAP_JS_KEY) and bool(self.AMAP_SERVICE_KEY)
 
     @property
     def has_llm_key(self) -> bool:

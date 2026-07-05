@@ -7,9 +7,16 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { StreetViewPanel } from "./StreetViewPanel";
-import { decodePolyline, tuplesToPoints } from "@/lib/polyline";
-import type { Day, Item, Place, Trip } from "@/lib/types";
-import { colorForDay } from "@/lib/utils";
+import {
+  buildTripGeometry,
+  computeCandidatePins,
+  computeSelectedFocus,
+  computeSelectedPlaceContext,
+  formatDurationMinutes,
+  type LatLng,
+  type RenderedMarker,
+} from "@/lib/trip-geometry";
+import type { Day, Place, Trip } from "@/lib/types";
 import { useUIStore } from "@/stores/ui";
 
 interface Props {
@@ -25,22 +32,6 @@ const STAY_LABEL_MIN_MINUTES = 20;
 
 const easeInOutCubic = (t: number): number =>
   t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-
-function formatDuration(minutes: number | null | undefined): string | null {
-  if (minutes == null || minutes <= 0) return null;
-  const m = Math.round(minutes);
-  if (m < 60) return `${m}m`;
-  const h = Math.floor(m / 60);
-  const r = m % 60;
-  return r > 0 ? `${h}h ${r}m` : `${h}h`;
-}
-
-function itemDurationMinutes(item: Item): number | null {
-  if (item.duration_seconds && item.duration_seconds > 0) {
-    return item.duration_seconds / 60;
-  }
-  return item.time_window?.duration_minutes ?? null;
-}
 
 function getZoomForBounds(
   bounds: google.maps.LatLngBounds,
@@ -109,11 +100,6 @@ function flyTo(
   cancelRef.current = requestAnimationFrame(step);
 }
 
-interface LatLng {
-  lat: number;
-  lng: number;
-}
-
 /**
  * Find a label position on the visible portion of a polyline path.
  *
@@ -153,30 +139,6 @@ function visibleLabelPosition(
   return path[mid];
 }
 
-interface RenderedSegment {
-  itemId: string;
-  color: string;
-  path: LatLng[];
-  isFlight: boolean;
-  durationMinutes: number | null;
-}
-
-interface MarkerMember {
-  itemId: string;
-  seq: number;
-  title: string;
-}
-
-interface RenderedMarker {
-  itemId: string;
-  place: Place;
-  color: string;
-  selected: boolean;
-  durationMinutes: number | null;
-  smallestSeq: number;
-  members: MarkerMember[];
-}
-
 interface SegmentLabel {
   itemId: string;
   position: LatLng;
@@ -190,12 +152,6 @@ interface MarkerLabel {
   position: LatLng;
   text: string;
   color: string;
-}
-
-interface SelectedPlaceContext {
-  place: Place;
-  title?: string;
-  source: "item" | "candidate";
 }
 
 export function TripMap({ trip, apiKey }: Props) {
@@ -230,184 +186,34 @@ export function TripMap({ trip, apiKey }: Props) {
     return () => window.clearInterval(id);
   }, [isLoaded]);
 
-  const placesById = trip.places;
   const focusDay: Day | null = useMemo(() => {
     if (!expandedDayDate) return null;
     return trip.days.find((d) => d.date === expandedDayDate) ?? null;
   }, [expandedDayDate, trip.days]);
 
-  const selectedFocus = useMemo<
-    { kind: "point"; point: LatLng } | { kind: "path"; path: LatLng[] } | null
-  >(() => {
-    if (!selectedItemId) return null;
-    for (const day of trip.days) {
-      for (const item of day.items) {
-        if (item.id !== selectedItemId) continue;
-        if (item.type === "transit" || item.type === "flight") {
-          let path: LatLng[] = [];
-          if (item.polyline) {
-            path = decodePolyline(item.polyline);
-          } else if (item.waypoints && item.waypoints.length >= 2) {
-            path = tuplesToPoints(item.waypoints);
-          } else if (item.from_place_id && item.to_place_id) {
-            const f = placesById[item.from_place_id];
-            const t = placesById[item.to_place_id];
-            if (
-              f?.lat != null &&
-              f?.lng != null &&
-              t?.lat != null &&
-              t?.lng != null
-            ) {
-              path = [
-                { lat: f.lat, lng: f.lng },
-                { lat: t.lat, lng: t.lng },
-              ];
-            }
-          }
-          return path.length >= 2 ? { kind: "path", path } : null;
-        }
-        const place = item.place_id ? placesById[item.place_id] : null;
-        if (place?.lat != null && place?.lng != null) {
-          return {
-            kind: "point",
-            point: { lat: place.lat, lng: place.lng },
-          };
-        }
-        return null;
-      }
-    }
-    return null;
-  }, [selectedItemId, trip.days, placesById]);
+  const selectedFocus = useMemo(
+    () => computeSelectedFocus(trip, selectedItemId),
+    [selectedItemId, trip],
+  );
 
-  const selectedPlaceContext = useMemo<SelectedPlaceContext | null>(() => {
-    if (selectedItemId) {
-      for (const day of trip.days) {
-        for (const item of day.items) {
-          if (item.id !== selectedItemId) continue;
-          if (item.type === "transit" || item.type === "flight") return null;
-          const place = item.place_id ? placesById[item.place_id] : null;
-          if (place?.lat != null && place.lng != null) {
-            return { place, title: item.title, source: "item" };
-          }
-          return null;
-        }
-      }
-    }
-    if (openCandidateId) {
-      const place = placesById[openCandidateId];
-      if (place?.lat != null && place.lng != null) {
-        return { place, source: "candidate" };
-      }
-    }
-    return null;
-  }, [openCandidateId, placesById, selectedItemId, trip.days]);
+  const selectedPlaceContext = useMemo(
+    () => computeSelectedPlaceContext(trip, selectedItemId, openCandidateId),
+    [openCandidateId, selectedItemId, trip],
+  );
 
-  const { segments, markers, hasFlight } = useMemo(() => {
-    const segs: RenderedSegment[] = [];
-    const ms: RenderedMarker[] = [];
-    let anyFlight = false;
-
-    trip.days.forEach((day, dayIndex) => {
-      if (focusDay && day.date !== focusDay.date) return;
-      const color = colorForDay(dayIndex);
-      let dayStopSeq = 0;
-      // Group markers at the same lat/lng (e.g., multiple items at the BnB,
-      // or pre/main/post at Pearl Harbor). Round to ~10m precision.
-      const groups = new Map<string, RenderedMarker>();
-
-      for (const item of day.items) {
-        if (item.type === "transit" || item.type === "flight") {
-          let path: LatLng[] = [];
-          if (item.polyline) {
-            path = decodePolyline(item.polyline);
-          } else if (item.waypoints && item.waypoints.length >= 2) {
-            path = tuplesToPoints(item.waypoints);
-          } else if (item.from_place_id && item.to_place_id) {
-            const f = placesById[item.from_place_id];
-            const t = placesById[item.to_place_id];
-            if (
-              f?.lat != null &&
-              f?.lng != null &&
-              t?.lat != null &&
-              t?.lng != null
-            ) {
-              path = [
-                { lat: f.lat, lng: f.lng },
-                { lat: t.lat, lng: t.lng },
-              ];
-            }
-          }
-          if (path.length >= 2) {
-            segs.push({
-              itemId: item.id,
-              color,
-              path,
-              isFlight: item.type === "flight",
-              durationMinutes: itemDurationMinutes(item),
-            });
-            if (item.type === "flight") anyFlight = true;
-          }
-          continue;
-        }
-
-        const place = item.place_id ? placesById[item.place_id] : null;
-        if (place?.lat != null && place?.lng != null) {
-          dayStopSeq += 1;
-          const key = `${place.lat.toFixed(4)},${place.lng.toFixed(4)}`;
-          const itemMins = itemDurationMinutes(item);
-          const isHotOrSelected =
-            hoveredItemId === item.id || selectedItemId === item.id;
-          const existing = groups.get(key);
-          if (existing) {
-            existing.members.push({
-              itemId: item.id,
-              seq: dayStopSeq,
-              title: item.title,
-            });
-            if (isHotOrSelected) existing.selected = true;
-            if (itemMins != null && itemMins > 0) {
-              existing.durationMinutes =
-                (existing.durationMinutes ?? 0) + itemMins;
-            }
-          } else {
-            groups.set(key, {
-              itemId: item.id,
-              place,
-              color,
-              selected: isHotOrSelected,
-              durationMinutes: itemMins,
-              smallestSeq: dayStopSeq,
-              members: [
-                { itemId: item.id, seq: dayStopSeq, title: item.title },
-              ],
-            });
-          }
-        }
-      }
-
-      for (const g of groups.values()) ms.push(g);
-    });
-
-    return { segments: segs, markers: ms, hasFlight: anyFlight };
-  }, [trip.days, focusDay, placesById, hoveredItemId, selectedItemId]);
+  const { segments, markers, hasFlight } = useMemo(
+    () => buildTripGeometry(trip, { focusDay, hoveredItemId, selectedItemId }),
+    [trip, focusDay, hoveredItemId, selectedItemId],
+  );
 
   // Candidate pins: every place in places/*.json that ISN'T currently
   // referenced by any scheduled item. Rendered as faint gray dots so the
   // user can see the full POI bank on the map and visually plan ('drop pins
   // and string them' workflow).
-  const candidatePins: Place[] = useMemo(() => {
-    const usedIds = new Set<string>();
-    for (const day of trip.days) {
-      for (const item of day.items) {
-        if (item.place_id) usedIds.add(item.place_id);
-        if (item.from_place_id) usedIds.add(item.from_place_id);
-        if (item.to_place_id) usedIds.add(item.to_place_id);
-      }
-    }
-    return Object.values(trip.places).filter(
-      (p) => p.lat != null && p.lng != null && !usedIds.has(p.id),
-    );
-  }, [trip.places, trip.days]);
+  const candidatePins: Place[] = useMemo(
+    () => computeCandidatePins(trip),
+    [trip],
+  );
 
   // Cluster markers that are close in screen pixels (e.g., Giovanni's +
   // Matsumoto in Hale'iwa town). Re-runs on zoom change.
@@ -470,7 +276,7 @@ export function TripMap({ trip, apiKey }: Props) {
     if (!focusDay) return [];
     const out: SegmentLabel[] = [];
     for (const s of segments) {
-      const text = formatDuration(s.durationMinutes);
+      const text = formatDurationMinutes(s.durationMinutes);
       if (!text) continue;
       const pos = visibleLabelPosition(s.path, mapBounds);
       if (!pos) continue;
@@ -495,7 +301,7 @@ export function TripMap({ trip, apiKey }: Props) {
       ) {
         continue;
       }
-      const text = formatDuration(m.durationMinutes);
+      const text = formatDurationMinutes(m.durationMinutes);
       if (!text) continue;
       if (m.place.lat == null || m.place.lng == null) continue;
       out.push({

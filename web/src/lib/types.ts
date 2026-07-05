@@ -73,6 +73,7 @@ export interface Place {
 export interface LocationPreview {
   kind:
     | "street_view_exact"
+    | "panorama"
     | "place_photo"
     | "street_view_nearest"
     | "unavailable";
@@ -211,5 +212,16 @@ export interface SnapshotsResponse {
 }
 
 export interface MapsKeyResponse {
+  /** Legacy default provider. Kept as Google so Amap is an alternative, not a replacement. */
+  provider?: MapProvider;
+  /** Optional recommendation from the backend, e.g. Amap for China trips. */
+  recommended_provider?: MapProvider;
+  /** Providers with configured browser SDK keys. */
+  available_providers?: MapProvider[];
+  /** Google Maps JS SDK key. */
   key: string;
+  /** Amap (高德) JS SDK key. */
+  amap_js_key?: string;
 }
+
+export type MapProvider = "google" | "amap";

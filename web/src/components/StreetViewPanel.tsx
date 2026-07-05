@@ -44,7 +44,7 @@ export function StreetViewPanel({
     setFailedPhoto(false);
     setFailedStreet(false);
     void api
-      .placePreview(place.id)
+      .placePreview(place.id, "google")
       .then((data) => {
         if (!cancelled) setPreview(data ?? null);
       })
@@ -105,7 +105,7 @@ export function StreetViewPanel({
                 : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
             }`}
           >
-            {tab === "photo" ? "Photo" : "Street View ↗"}
+            {tab === "photo" ? "Photo" : "Google Street View ↗"}
           </button>
         ))}
         <button
@@ -201,7 +201,7 @@ export function StreetViewPanel({
             rel="noopener noreferrer"
             className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md bg-zinc-950 px-3 text-xs font-medium text-white transition-colors hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
           >
-            Street View
+            Google Street View
             <ExternalLink className="size-3.5" aria-hidden="true" />
           </a>
           {mapsUrl && (

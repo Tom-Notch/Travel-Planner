@@ -608,7 +608,8 @@ def render_packing_list(
     title = trip.metadata.title
     start = trip.metadata.start_date
     end = trip.metadata.end_date
-    range_str = f"{start.strftime('%b %-d')}–{end.strftime('%-d')}, {end.year}"
+    # "%-d" (no leading zero) is Unix-only and crashes on Windows; build it portably.
+    range_str = f"{start.strftime('%b')} {start.day}–{end.day}, {end.year}"
     header_lines = [
         f"PACKING LIST — {title}  ({range_str})",
     ]

@@ -6,7 +6,6 @@ parallel track: each pins to one or more days + optionally a place.
 
 from __future__ import annotations
 
-import sys
 from datetime import date, datetime, time
 from enum import StrEnum
 from typing import Any, Literal
@@ -144,14 +143,30 @@ class Item(BaseModel):
 
     @model_validator(mode="after")
     def _validate_route(self) -> Item:
-        """Warn (not fail) when transit items lack route geometry.
+        """Enforce real route geometry for road transit (no straight lines).
+
+        Exempt: train, plane, subway. Everything else (drive/walk/bus/ferry/
+        taxi/uber/shuttle) must carry a routed polyline. The server
+        auto-backfills (Amap for China) before loading, so a leg only fails
+        here if it genuinely has no route and backfill could not fetch one.
+
+        The server auto-backfills missing polylines (Amap for China trips,
+        Google elsewhere) before loading, so hard-failing here would take the
+        whole app down on any transient routing hiccup. A warning lets the
+        server serve a straight-line fallback until backfill resolves it.
 
         The server auto-backfills missing polylines via Google Directions before
         loading, so a hard error here would prevent the server from ever starting
         after adding a new transit item. A warning lets the server load and serve
         straight-line fallbacks until the backfill resolves the route.
         """
-        if self.type not in (ItemType.TRANSIT, ItemType.FLIGHT):
+        # Trains, planes, and subways legitimately render as straight lines;
+        # every other transit mode MUST carry a real routed polyline.
+        if self.type == ItemType.FLIGHT:
+            return self
+        if self.type != ItemType.TRANSIT:
+            return self
+        if self.mode in (TransitMode.TRAIN, TransitMode.SUBWAY, TransitMode.FLIGHT):
             return self
         if self.polyline:
             return self
@@ -159,12 +174,12 @@ class Item(BaseModel):
             return self
         if self.from_place_id and self.to_place_id and self.from_place_id == self.to_place_id:
             return self
-        print(
-            f"[route] WARNING: {self.id!r} ({self.from_place_id} → {self.to_place_id}) "
-            "has no polyline — map will show a straight line until backfill runs.",
-            file=sys.stderr,
+        raise ValueError(
+            f"transit item {self.id!r} (mode={self.mode}) {self.from_place_id} -> "
+            f"{self.to_place_id} has no real route polyline. Straight lines are only "
+            "allowed for train / plane / subway. Run "
+            "`python -m travel_planner.polyline_backfill <snapshot> --provider amap` first."
         )
-        return self
 
 
 class DayPacing(StrEnum):

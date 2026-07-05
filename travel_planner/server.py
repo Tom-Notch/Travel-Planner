@@ -23,6 +23,7 @@ from __future__ import annotations
 import sys
 from datetime import date as date_t
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -35,6 +36,7 @@ from travel_planner.config import (
     SNAPSHOTS_DIR,
     Settings,
     active_snapshot_dir,
+    detect_map_provider,
 )
 from travel_planner.models import ItemType, Trip
 from travel_planner.storage import (
@@ -131,11 +133,33 @@ def _load_active() -> Trip:
     # Auto-fetch real road routes for any transit item that lacks a polyline.
     # Runs before load_trip() so the Pydantic models see complete geometry.
     settings = Settings()
-    if settings.has_maps_key:
+    if settings.has_maps_key or settings.has_amap_key:
         try:
             from travel_planner.polyline_backfill import backfill_snapshot
 
-            filled, skipped = backfill_snapshot(snap_dir)
+            # Choose routing provider per trip: Amap for China (Google
+            # Directions returns ZERO_RESULTS there and would wipe good routes),
+            # Google elsewhere; fall back to whichever key exists.
+            recommended = "google"
+            try:
+                import yaml as _yaml
+
+                meta = (
+                    _yaml.safe_load((snap_dir / "trip.yaml").read_text(encoding="utf-8")) or {}
+                ).get("trip", {})
+                recommended = detect_map_provider(
+                    meta.get("primary_destination", ""),
+                    meta.get("timezone_default", "UTC"),
+                )
+            except Exception:
+                recommended = "google"
+            if recommended == "amap" and settings.has_amap_key:
+                route_provider: Literal["google", "amap"] = "amap"
+            elif settings.has_maps_key:
+                route_provider = "google"
+            else:
+                route_provider = "amap"
+            filled, skipped = backfill_snapshot(snap_dir, provider=route_provider)
             if filled:
                 print(f"[server] auto-backfilled {filled} polyline(s)", file=sys.stderr)
         except Exception as exc:
@@ -152,10 +176,34 @@ def health() -> dict[str, str]:
 
 
 @app.get("/api/maps-key")
-def maps_key() -> dict[str, str]:
-    """Loopback-only — Google Maps JS SDK key for the frontend."""
+def maps_key() -> dict[str, object]:
+    """Loopback-only — map JS SDK keys + recommendation for the frontend.
+
+    Google remains the default renderer. For China trips the response may
+    recommend Amap, but the frontend exposes it as an explicit alternative.
+    """
     s = Settings()
-    return {"key": s.GOOGLE_MAPS_API_KEY}
+    recommended_provider = "google"
+    try:
+        trip = _load_active()
+        recommended_provider = detect_map_provider(
+            destination=trip.metadata.primary_destination,
+            timezone=trip.metadata.timezone_default,
+        )
+    except (FileNotFoundError, HTTPException):
+        recommended_provider = "google"
+    available_providers: list[str] = []
+    if s.GOOGLE_MAPS_API_KEY:
+        available_providers.append("google")
+    if s.AMAP_JS_KEY:
+        available_providers.append("amap")
+    return {
+        "provider": "google",
+        "recommended_provider": recommended_provider,
+        "available_providers": available_providers,
+        "key": s.GOOGLE_MAPS_API_KEY,
+        "amap_js_key": s.AMAP_JS_KEY,
+    }
 
 
 @app.get("/api/trip")
@@ -174,12 +222,33 @@ def get_trip() -> JSONResponse:
 
 
 @app.get("/api/places/{place_id}/preview")
-def get_place_preview(place_id: str) -> dict[str, object] | None:
+def get_place_preview(
+    place_id: str,
+    provider: Literal["google", "amap"] = "google",
+) -> dict[str, object] | None:
     trip = _load_active()
     place = trip.place_for(place_id)
     if place is None:
         raise HTTPException(status_code=404, detail=f"no place {place_id}")
     settings = Settings()
+
+    if provider == "amap":
+        if settings.has_baidu_panorama_key:
+            from travel_planner.street_view import BaiduPanoramaPreviewResolver
+
+            resolver = BaiduPanoramaPreviewResolver(settings.BAIDU_MAPS_AK)
+            preview = resolver.resolve(place)
+            if preview is not None and preview.image_url:
+                return preview.to_dict()
+
+        if not settings.has_amap_key:
+            return None
+        from travel_planner.street_view import AmapLocationPreviewResolver
+
+        resolver = AmapLocationPreviewResolver(settings.AMAP_SERVICE_KEY)
+        preview = resolver.resolve(place)
+        return preview.to_dict() if preview is not None else None
+
     if not settings.GOOGLE_MAPS_API_KEY:
         return None
     preview_resolver = LocationPreviewResolver(settings.GOOGLE_MAPS_API_KEY)

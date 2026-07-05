@@ -1,21 +1,53 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
+import { AmapTripMap } from "./AmapTripMap";
 import { DayList } from "./DayList";
 import { TripMap } from "./TripMap";
 import { api } from "@/lib/api";
+import type { MapProvider, MapsKeyResponse } from "@/lib/types";
 import { useTripStore } from "@/stores/trip";
 
 export function MapApp() {
   const { bundle, loading, error, load } = useTripStore();
-  const [mapsKey, setMapsKey] = useState<string | null>(null);
+  const [mapsCfg, setMapsCfg] = useState<MapsKeyResponse | null>(null);
+  const [activeProvider, setActiveProvider] = useState<MapProvider | null>(
+    null,
+  );
 
   useEffect(() => {
     void load();
     api
       .mapsKey()
-      .then((r) => setMapsKey(r.key))
-      .catch(() => setMapsKey(""));
+      .then(setMapsCfg)
+      .catch(() => setMapsCfg({ provider: "google", key: "" }));
   }, [load]);
+
+  const availableProviders = useMemo<MapProvider[]>(() => {
+    if (!mapsCfg) return [];
+    const providers: MapProvider[] = [];
+    if (mapsCfg.key) providers.push("google");
+    if (mapsCfg.amap_js_key) providers.push("amap");
+    return providers;
+  }, [mapsCfg]);
+
+  useEffect(() => {
+    if (!mapsCfg) return;
+    setActiveProvider((current) => {
+      if (current === "google" && mapsCfg.key) return current;
+      if (current === "amap" && mapsCfg.amap_js_key) return current;
+      if (mapsCfg.recommended_provider === "amap" && mapsCfg.amap_js_key) {
+        return "amap";
+      }
+      if (mapsCfg.recommended_provider === "google" && mapsCfg.key) {
+        return "google";
+      }
+      if (mapsCfg.key) return "google";
+      if (mapsCfg.amap_js_key) return "amap";
+      return "google";
+    });
+  }, [mapsCfg]);
+
+  const currentProvider = activeProvider ?? "google";
 
   if (loading) {
     return (
@@ -59,8 +91,46 @@ export function MapApp() {
         <DayList trip={bundle.trip} />
       </aside>
       <main className="relative">
-        {mapsKey ? (
-          <TripMap trip={bundle.trip} apiKey={mapsKey} />
+        {availableProviders.length > 1 && (
+          <div className="absolute left-3 top-3 z-20 inline-flex rounded-md border border-zinc-200 bg-white p-0.5 shadow-sm dark:border-zinc-800 dark:bg-zinc-950">
+            {(["google", "amap"] as MapProvider[]).map((provider) => (
+              <button
+                key={provider}
+                type="button"
+                onClick={() => setActiveProvider(provider)}
+                className={`h-8 px-3 text-xs font-medium transition-colors ${
+                  currentProvider === provider
+                    ? "rounded bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950"
+                    : "text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-50"
+                }`}
+              >
+                {provider === "google" ? "Google" : "高德"}
+              </button>
+            ))}
+          </div>
+        )}
+        {mapsCfg === null ? (
+          <div className="h-full flex items-center justify-center text-zinc-500 text-sm">
+            Loading map…
+          </div>
+        ) : currentProvider === "amap" ? (
+          mapsCfg.amap_js_key ? (
+            <AmapTripMap trip={bundle.trip} apiKey={mapsCfg.amap_js_key} />
+          ) : (
+            <div className="h-full flex items-center justify-center text-zinc-500 text-sm p-8 text-center">
+              <div>
+                <div className="font-medium mb-1">高德地图 key 未设置。</div>
+                <div className="text-xs">
+                  Add <code>AMAP_JS_KEY=…</code> to <code>.env</code> and
+                  restart the server to enable the 高德 alternative.
+                  <br />
+                  The day-list view still works without a map.
+                </div>
+              </div>
+            </div>
+          )
+        ) : mapsCfg.key ? (
+          <TripMap trip={bundle.trip} apiKey={mapsCfg.key} />
         ) : (
           <div className="h-full flex items-center justify-center text-zinc-500 text-sm p-8 text-center">
             <div>

@@ -12,10 +12,11 @@ endpoints, so this backfill must run BEFORE editing day yamls.
 Run with::
 
     python -m travel_planner.polyline_backfill <snapshot_name>
+    python -m travel_planner.polyline_backfill <snapshot_name> --provider amap
 
 Requires ``GOOGLE_MAPS_API_KEY`` in ``.env`` or environment. The Google
 Directions API call is ~$5 per 1000 routes (free tier covers most of a
-trip's edits).
+trip's edits). Amap is available as an explicit alternative.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from __future__ import annotations
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, cast
 
 import httpx
 import yaml
@@ -131,17 +132,12 @@ def _load_places(places_dir: Path) -> dict[str, dict[str, Any]]:
     return out
 
 
-def backfill_snapshot(snapshot_dir: Path) -> tuple[int, int]:
-    """Backfill every empty-polyline transit item. Returns (filled, skipped)."""
-    settings = Settings()  # type: ignore[call-arg]
-    if not settings.has_maps_key:
-        raise RuntimeError("GOOGLE_MAPS_API_KEY not set; backfill needs it.")
-
-    places = _load_places(snapshot_dir / "places")
-    days_dir = snapshot_dir / "days"
-    if not days_dir.exists():
-        raise FileNotFoundError(f"days/ not found: {days_dir}")
-
+def _run_backfill(
+    days_dir: Path,
+    places: dict[str, dict[str, Any]],
+    fetch_fn: Any,
+) -> tuple[int, int]:
+    """Core loop: iterate days, fetch missing polylines via fetch_fn, write back."""
     filled = 0
     skipped = 0
     for yaml_path in sorted(days_dir.glob("*.yaml")):
@@ -149,8 +145,6 @@ def backfill_snapshot(snapshot_dir: Path) -> tuple[int, int]:
         items = raw.get("items") or []
         any_changed = False
         for item in items:
-            # Only driving/walking transit needs a Directions-API polyline.
-            # Flights use great-circle waypoints — skip them.
             if item.get("type") != "transit":
                 continue
             from_id = item.get("from_place_id")
@@ -170,29 +164,24 @@ def backfill_snapshot(snapshot_dir: Path) -> tuple[int, int]:
                 skipped += 1
                 continue
             existing_polyline = item.get("polyline")
+            if existing_polyline and not _polyline_endpoints_stale(existing_polyline, from_p, to_p):
+                continue
+            # Empty or stale: fetch a fresh route. Do NOT clear the existing
+            # polyline first — if the fetch fails (rate limit / ZERO_RESULTS),
+            # keep whatever we already had instead of wiping a good route down
+            # to a straight line.
             if existing_polyline:
-                if _polyline_endpoints_stale(existing_polyline, from_p, to_p):
-                    print(
-                        f"  ~ {yaml_path.name} {item.get('id')}: polyline endpoints "
-                        "diverge from current places — regenerating",
-                        file=sys.stderr,
-                    )
-                    item["polyline"] = None
-                    # Drop cached distance/duration too — they were computed for
-                    # the stale endpoints. Directions will refill them below.
-                    item["distance_meters"] = None
-                    item["duration_seconds"] = None
-                    any_changed = True
-                else:
-                    continue
-
+                print(
+                    f"  ~ {yaml_path.name} {item.get('id')}: endpoints diverge — "
+                    "refreshing (keeping old route if fetch fails)",
+                    file=sys.stderr,
+                )
             mode = item.get("mode") or "driving"
             api_mode = "walking" if mode == "walking" else "driving"
-            result = _fetch_route(
-                settings.GOOGLE_MAPS_API_KEY,
+            result = fetch_fn(
                 (float(from_p["lat"]), float(from_p["lng"])),
                 (float(to_p["lat"]), float(to_p["lng"])),
-                mode=api_mode,
+                api_mode,
             )
             if not result:
                 skipped += 1
@@ -208,30 +197,101 @@ def backfill_snapshot(snapshot_dir: Path) -> tuple[int, int]:
                 f"  ✓ {yaml_path.name} {item.get('id')}: "
                 f"{result['distance_meters']}m / {result['duration_seconds']}s"
             )
-            time.sleep(0.05)  # gentle on quota
+            time.sleep(0.05)
 
         if any_changed:
             yaml_path.write_text(
                 yaml.safe_dump(raw, sort_keys=False, allow_unicode=True, default_flow_style=False),
                 encoding="utf-8",
             )
-
     return filled, skipped
 
 
+def backfill_snapshot(
+    snapshot_dir: Path,
+    *,
+    provider: Literal["google", "amap"] = "google",
+) -> tuple[int, int]:
+    """Backfill every empty-polyline transit item. Returns (filled, skipped).
+
+    Google is the default. Amap Directions is available as an explicit
+    alternative via ``provider="amap"``.
+    """
+    settings = Settings()  # type: ignore[call-arg]
+
+    places = _load_places(snapshot_dir / "places")
+    days_dir = snapshot_dir / "days"
+    if not days_dir.exists():
+        raise FileNotFoundError(f"days/ not found: {days_dir}")
+
+    if provider == "amap":
+        if not settings.has_amap_key:
+            raise RuntimeError("AMAP_SERVICE_KEY not set; backfill needs it for China trips.")
+        from travel_planner.enrichers.amap_directions import fetch_amap_route
+
+        def _amap_fetch(
+            origin: tuple[float, float],
+            destination: tuple[float, float],
+            mode: str,
+        ) -> dict[str, Any] | None:
+            return fetch_amap_route(settings.AMAP_SERVICE_KEY, origin, destination, mode)
+
+        print(f"[backfill] using Amap Directions for {provider} trip", file=sys.stderr)
+        return _run_backfill(days_dir, places, _amap_fetch)
+    else:
+        if not settings.has_maps_key:
+            raise RuntimeError("GOOGLE_MAPS_API_KEY not set; backfill needs it.")
+
+        def _google_fetch(
+            origin: tuple[float, float],
+            destination: tuple[float, float],
+            mode: str,
+        ) -> dict[str, Any] | None:
+            return _fetch_route(settings.GOOGLE_MAPS_API_KEY, origin, destination, mode)
+
+        print(f"[backfill] using Google Directions for {provider} trip", file=sys.stderr)
+        return _run_backfill(days_dir, places, _google_fetch)
+
+
 def main() -> None:
-    if len(sys.argv) < 2:
-        print(
-            "usage: python -m travel_planner.polyline_backfill <snapshot_name>",
-            file=sys.stderr,
-        )
+    args = sys.argv[1:]
+    provider: Literal["google", "amap"] = "google"
+    usage = (
+        "usage: python -m travel_planner.polyline_backfill <snapshot_name> [--provider google|amap]"
+    )
+    if any(arg in ("-h", "--help") for arg in args):
+        print(usage)
+        return
+    if "--provider" in args:
+        idx = args.index("--provider")
+        if idx + 1 >= len(args):
+            print("--provider requires google or amap", file=sys.stderr)
+            sys.exit(2)
+        raw_provider = args[idx + 1]
+        del args[idx : idx + 2]
+        if raw_provider not in ("google", "amap"):
+            print("--provider must be google or amap", file=sys.stderr)
+            sys.exit(2)
+        provider = cast(Literal["google", "amap"], raw_provider)
+    else:
+        for arg in list(args):
+            if arg.startswith("--provider="):
+                raw_provider = arg.split("=", 1)[1]
+                args.remove(arg)
+                if raw_provider not in ("google", "amap"):
+                    print("--provider must be google or amap", file=sys.stderr)
+                    sys.exit(2)
+                provider = cast(Literal["google", "amap"], raw_provider)
+
+    if len(args) < 1:
+        print(usage, file=sys.stderr)
         sys.exit(2)
-    name = sys.argv[1]
+    name = args[0]
     snapshot_dir = SNAPSHOTS_DIR / name
     if not snapshot_dir.exists():
         print(f"snapshot not found: {snapshot_dir}", file=sys.stderr)
         sys.exit(1)
-    filled, skipped = backfill_snapshot(snapshot_dir)
+    filled, skipped = backfill_snapshot(snapshot_dir, provider=provider)
     print(f"\nbackfilled: {filled} polylines | skipped: {skipped}")
 
 
