@@ -9,7 +9,8 @@ html,
 body {
   margin: 0;
   padding: 0;
-  height: 100%;
+  height: 100vh; /* fallback for browsers without dvh */
+  height: 100dvh; /* exclude the mobile browser toolbar so bottom-anchored UI stays visible */
   overflow: hidden;
   font-family: var(--font-sans);
   background: oklch(98% 0 0);
@@ -31,4 +32,13 @@ body {
 code {
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
   font-size: 0.875em;
+}
+
+/* Hide scrollbars only where the UI provides clear horizontal cards/chips. */
+.mobile-scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+.mobile-scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }

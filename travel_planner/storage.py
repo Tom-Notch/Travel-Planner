@@ -150,13 +150,16 @@ def _day_from_payload(payload: dict[str, Any]) -> Day:
     return Day(
         date=payload["date"],
         title=payload.get("title"),
+        title_en=payload.get("title_en"),
         base=payload.get("base"),
+        base_en=payload.get("base_en"),
         primary_timezone=payload.get(
             "primary_timezone", payload.get("timezone", "Pacific/Honolulu")
         ),
         pacing=payload.get("pacing"),
         items=items,
         notes=payload.get("notes", ""),
+        notes_en=payload.get("notes_en"),
     )
 
 
@@ -185,6 +188,14 @@ def write_trip(trip: Trip, snapshot_dir: Path) -> None:
             "items": [i.model_dump(mode="json", exclude_none=True) for i in day.items],
             "notes": day.notes,
         }
+        # Preserve English display fields when present (bilingual content).
+        for _src, _key in (
+            (day.title_en, "title_en"),
+            (day.base_en, "base_en"),
+            (day.notes_en, "notes_en"),
+        ):
+            if _src:
+                payload[_key] = _src
         if day.pacing is not None:
             payload["pacing"] = day.pacing.value
         _dump_yaml(snapshot_dir / "days" / f"{day.date.isoformat()}.yaml", payload)

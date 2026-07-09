@@ -53,7 +53,9 @@ export interface Person {
 export interface Place {
   id: string;
   name: string;
+  name_en?: string | null;
   address?: string | null;
+  address_en?: string | null;
   lat?: number | null;
   lng?: number | null;
   google_place_id?: string | null;
@@ -98,7 +100,9 @@ export interface Item {
   id: string;
   type: ItemType;
   title: string;
+  title_en?: string | null;
   notes: string;
+  notes_en?: string | null;
   place_id?: string | null;
   from_place_id?: string | null;
   to_place_id?: string | null;
@@ -124,7 +128,9 @@ export interface Item {
 export interface Day {
   date: string; // "YYYY-MM-DD"
   title?: string | null;
+  title_en?: string | null;
   base?: string | null;
+  base_en?: string | null;
   primary_timezone: string;
   pacing?: DayPacing | null;
   items: Item[];
@@ -133,6 +139,7 @@ export interface Day {
   // the map like any routed leg but never listed in the itinerary.
   connections?: Item[];
   notes: string;
+  notes_en?: string | null;
 }
 
 export interface Reservation {
@@ -151,6 +158,7 @@ export interface Reservation {
 
 export interface Base {
   name: string;
+  name_en?: string | null;
   nights: string[];
   place_ref?: string | null;
 }
@@ -165,9 +173,11 @@ export interface Budget {
 export interface TripMetadata {
   id: string;
   title: string;
+  title_en?: string | null;
   start_date: string;
   end_date: string;
   primary_destination: string;
+  primary_destination_en?: string | null;
   timezone_default: string;
   currency: string;
 }

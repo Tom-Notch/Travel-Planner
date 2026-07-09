@@ -1,6 +1,7 @@
 import { motion, AnimatePresence } from "framer-motion";
 
 import { ItineraryItem } from "./ItineraryItem";
+import { useI18n } from "@/lib/i18n";
 import type { Day, Item, Place } from "@/lib/types";
 import { cn, colorForDay, formatDate, formatDuration } from "@/lib/utils";
 import { useUIStore } from "@/stores/ui";
@@ -60,6 +61,7 @@ function computeTransitTotals(items: Item[]): TransitTotals {
 
 export function DayCard({ day, index, places }: Props) {
   const { expandedDayDate, setExpandedDay } = useUIStore();
+  const { t, tCount, loc } = useI18n();
   const isExpanded = expandedDayDate === day.date;
   const { weekday, monthDay } = formatDate(day.date);
   const color = colorForDay(index);
@@ -95,39 +97,38 @@ export function DayCard({ day, index, places }: Props) {
           <div className="min-w-0">
             {day.title && (
               <div className="text-sm font-medium text-zinc-800 dark:text-zinc-200 truncate">
-                {day.title}
+                {loc(day.title, day.title_en)}
               </div>
             )}
             <div className="text-xs text-zinc-500 flex items-center flex-wrap gap-x-1.5">
-              <span>
-                {day.items.length} item{day.items.length === 1 ? "" : "s"}
-              </span>
-              {day.base && <span className="text-zinc-400">• {day.base}</span>}
+              <span>{tCount("item", day.items.length)}</span>
+              {day.base && (
+                <span className="text-zinc-400">
+                  • {loc(day.base, day.base_en)}
+                </span>
+              )}
               {totalTransitMin > 0 && (
                 <span className="text-zinc-400">
                   •
                   {totals.drivingMin > 0 && (
-                    <span
-                      className="ml-1 tabular-nums"
-                      title="Driving / car transit"
-                    >
+                    <span className="ml-1 tabular-nums" title={t("tt.driving")}>
                       🚗 {formatDuration(totals.drivingMin * 60)}
                     </span>
                   )}
                   {totals.ferryMin > 0 && (
-                    <span className="ml-1 tabular-nums" title="Ferry / boat">
+                    <span className="ml-1 tabular-nums" title={t("tt.ferry")}>
                       ⛴ {formatDuration(totals.ferryMin * 60)}
                     </span>
                   )}
                   {totals.walkingMin > 0 && (
-                    <span className="ml-1 tabular-nums" title="Walking">
+                    <span className="ml-1 tabular-nums" title={t("tt.walking")}>
                       🚶 {formatDuration(totals.walkingMin * 60)}
                     </span>
                   )}
                   {totals.otherTransitMin > 0 && (
                     <span
                       className="ml-1 tabular-nums"
-                      title="Bus / train / other transit"
+                      title={t("tt.otherTransit")}
                     >
                       🚆 {formatDuration(totals.otherTransitMin * 60)}
                     </span>
@@ -135,7 +136,7 @@ export function DayCard({ day, index, places }: Props) {
                   {totals.flightMin > 0 && (
                     <span
                       className="ml-1 tabular-nums"
-                      title="Longest flight on this day (parallel flights are not summed)"
+                      title={t("tt.flightLongest")}
                     >
                       ✈ {formatDuration(totals.flightMin * 60)}
                     </span>
@@ -160,7 +161,7 @@ export function DayCard({ day, index, places }: Props) {
             <div className="px-2 pb-2 space-y-0.5">
               {day.items.length === 0 ? (
                 <div className="text-xs text-zinc-400 px-2 py-3 italic">
-                  No items yet — ask the agent to add some.
+                  {t("day.noItems")}
                 </div>
               ) : (
                 (() => {
@@ -205,7 +206,7 @@ export function DayCard({ day, index, places }: Props) {
               )}
               {day.notes && (
                 <div className="px-2 pt-2 text-xs text-zinc-500 border-t border-zinc-100 dark:border-zinc-800 mt-2">
-                  {day.notes}
+                  {loc(day.notes, day.notes_en)}
                 </div>
               )}
             </div>

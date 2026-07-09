@@ -19,6 +19,12 @@ import {
   segmentGlyph,
   visibleMidpoint,
 } from "@/lib/trip-geometry";
+import {
+  bcp47,
+  googleRegion,
+  pickLocalized,
+  type Locale,
+} from "@/lib/i18n/locale";
 import type { Day, Place, Trip } from "@/lib/types";
 import { useUIStore } from "@/stores/ui";
 
@@ -118,13 +124,36 @@ interface MarkerLabel {
   color: string;
 }
 
+// Locale the Google loader was first invoked with this page session. The loader
+// is a global singleton, so this must stay constant for the page's lifetime.
+let googleLoaderLocale: Locale | null = null;
+function freezeGoogleLoaderLocale(current: Locale): Locale {
+  if (googleLoaderLocale === null) googleLoaderLocale = current;
+  return googleLoaderLocale;
+}
+
 export function TripMap({ trip, apiKey }: Props) {
+  const {
+    expandedDayDate,
+    hoveredItemId,
+    selectedItemId,
+    setSelectedItem,
+    locale,
+  } = useUIStore();
+  // Google's JS loader is a page-global singleton and throws "Loader must not be
+  // called again with different options" if language/region ever differ between
+  // mounts. It also locks label language at script-load time. So freeze the
+  // loader language once per page session (first value wins) — toggling the UI
+  // language never re-invokes the loader and never crashes the map. The basemap
+  // keeps its load-time language; only a full page reload picks up a new one.
+  const loaderLocale = freezeGoogleLoaderLocale(locale);
   const { isLoaded } = useJsApiLoader({
     googleMapsApiKey: apiKey,
     id: "travel-planner-google-map",
+    language: bcp47(loaderLocale),
+    region: googleRegion(loaderLocale),
   });
-  const { expandedDayDate, hoveredItemId, selectedItemId, setSelectedItem } =
-    useUIStore();
+
   const [map, setMap] = useState<google.maps.Map | null>(null);
   const [mapBounds, setMapBounds] = useState<google.maps.LatLngBounds | null>(
     null,
@@ -598,7 +627,15 @@ export function TripMap({ trip, apiKey }: Props) {
       {selectedPlaceContext && (
         <StreetViewPanel
           place={selectedPlaceContext.place}
-          title={selectedPlaceContext.title}
+          title={
+            selectedPlaceContext.title != null
+              ? pickLocalized(
+                  selectedPlaceContext.title,
+                  selectedPlaceContext.title_en,
+                  locale,
+                )
+              : undefined
+          }
           apiKey={apiKey}
           onClose={() => {
             if (selectedPlaceContext.source === "candidate") {

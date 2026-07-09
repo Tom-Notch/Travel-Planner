@@ -20,6 +20,7 @@ import {
   visibleMidpoint,
 } from "@/lib/trip-geometry";
 import type { Day, Place, Trip } from "@/lib/types";
+import { amapLang, pickLocalized } from "@/lib/i18n/locale";
 import { useUIStore } from "@/stores/ui";
 import { AmapPreviewPanel } from "./AmapPreviewPanel";
 
@@ -339,8 +340,13 @@ function startChevronFlow(
 
 export function AmapTripMap({ trip, apiKey }: Props) {
   const { AMap, error } = useAmap(apiKey);
-  const { expandedDayDate, hoveredItemId, selectedItemId, setSelectedItem } =
-    useUIStore();
+  const {
+    expandedDayDate,
+    hoveredItemId,
+    selectedItemId,
+    setSelectedItem,
+    locale,
+  } = useUIStore();
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<any>(null);
@@ -382,6 +388,7 @@ export function AmapTripMap({ trip, apiKey }: Props) {
   const selectedPlaceContext: {
     place: Place;
     title: string;
+    title_en?: string | null;
     source: "itinerary" | "candidate";
   } | null = useMemo(() => {
     if (!selectedItemId) return null;
@@ -394,6 +401,7 @@ export function AmapTripMap({ trip, apiKey }: Props) {
           return {
             place: trip.places[item.place_id],
             title: item.title,
+            title_en: item.title_en,
             source: "itinerary" as const,
           };
         }
@@ -401,6 +409,7 @@ export function AmapTripMap({ trip, apiKey }: Props) {
           return {
             place: trip.places[item.from_place_id],
             title: item.title,
+            title_en: item.title_en,
             source: "itinerary" as const,
           };
         }
@@ -408,6 +417,7 @@ export function AmapTripMap({ trip, apiKey }: Props) {
           return {
             place: trip.places[item.to_place_id],
             title: item.title,
+            title_en: item.title_en,
             source: "itinerary" as const,
           };
         }
@@ -421,6 +431,7 @@ export function AmapTripMap({ trip, apiKey }: Props) {
         return {
           place: p,
           title: p.name,
+          title_en: p.name_en,
           source: "candidate" as const,
         };
       }
@@ -441,6 +452,7 @@ export function AmapTripMap({ trip, apiKey }: Props) {
       center: DEFAULT_CENTER,
       viewMode: "2D",
       mapStyle: "amap://styles/normal",
+      lang: amapLang(useUIStore.getState().locale),
     });
     mapRef.current = map;
     // ONE persistent chevron layer + animation for the map's whole lifetime.
@@ -465,6 +477,12 @@ export function AmapTripMap({ trip, apiKey }: Props) {
       setMapReady(false);
     };
   }, [AMap]);
+
+  // --- Live label-language switch (Amap supports zh_cn / en / zh_en) -----
+  useEffect(() => {
+    if (!mapReady) return;
+    mapRef.current?.setLang?.(amapLang(locale));
+  }, [locale, mapReady]);
 
   // --- Rebuild overlays whenever the itinerary or selection changes ------
   useEffect(() => {
@@ -634,6 +652,7 @@ export function AmapTripMap({ trip, apiKey }: Props) {
     hoveredItemId,
     setSelectedItem,
     focusDay,
+    locale,
   ]);
 
   // --- Camera: focus the selection, else fit the whole itinerary ---------
@@ -696,7 +715,15 @@ export function AmapTripMap({ trip, apiKey }: Props) {
       {selectedPlaceContext && (
         <AmapPreviewPanel
           place={selectedPlaceContext.place}
-          title={selectedPlaceContext.title}
+          title={
+            selectedPlaceContext.title != null
+              ? pickLocalized(
+                  selectedPlaceContext.title,
+                  selectedPlaceContext.title_en,
+                  locale,
+                )
+              : undefined
+          }
           onClose={() => setSelectedItem(null)}
         />
       )}

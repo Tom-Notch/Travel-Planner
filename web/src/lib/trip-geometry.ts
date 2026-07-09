@@ -7,6 +7,7 @@
  * SDK — coordinates are plain `{ lat, lng }`.
  */
 
+import { getCurrentLocale, type Locale } from "@/lib/i18n/locale";
 import { decodePolyline, tuplesToPoints } from "@/lib/polyline";
 import type { Day, Item, Place, TransitMode, Trip } from "@/lib/types";
 import { colorForDay } from "@/lib/utils";
@@ -77,6 +78,7 @@ export interface RenderedMarker {
 export interface SelectedPlaceContext {
   place: Place;
   title?: string;
+  title_en?: string | null;
   source: "item" | "candidate";
 }
 
@@ -87,9 +89,16 @@ export type SelectedFocus =
 
 export function formatDurationMinutes(
   minutes: number | null | undefined,
+  locale: Locale = getCurrentLocale(),
 ): string | null {
   if (minutes == null || minutes <= 0) return null;
   const m = Math.round(minutes);
+  if (locale === "zh") {
+    if (m < 60) return `${m}分`;
+    const h = Math.floor(m / 60);
+    const r = m % 60;
+    return r > 0 ? `${h}小时${r}分` : `${h}小时`;
+  }
   if (m < 60) return `${m}m`;
   const h = Math.floor(m / 60);
   const r = m % 60;
@@ -446,7 +455,12 @@ export function computeSelectedPlaceContext(
         if (item.type === "transit" || item.type === "flight") return null;
         const place = item.place_id ? placesById[item.place_id] : null;
         if (place?.lat != null && place.lng != null) {
-          return { place, title: item.title, source: "item" };
+          return {
+            place,
+            title: item.title,
+            title_en: item.title_en,
+            source: "item",
+          };
         }
         return null;
       }

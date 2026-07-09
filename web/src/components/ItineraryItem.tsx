@@ -1,3 +1,4 @@
+import { useI18n, type MessageKey } from "@/lib/i18n";
 import type { Item, Place } from "@/lib/types";
 import { cn, formatCurrency, formatDuration, formatTime } from "@/lib/utils";
 import { useUIStore } from "@/stores/ui";
@@ -34,6 +35,19 @@ const MODE_EMOJI: Record<string, string> = {
   shuttle: "🚐",
 };
 
+const MODE_LABEL_KEY: Record<string, MessageKey> = {
+  walking: "transit.walk",
+  driving: "transit.drive",
+  taxi: "transit.taxi",
+  uber: "transit.uber",
+  bus: "transit.bus",
+  subway: "transit.subway",
+  train: "transit.train",
+  ferry: "transit.ferry",
+  flight: "transit.flight",
+  shuttle: "transit.shuttle",
+};
+
 export function ItineraryItem({
   item,
   place,
@@ -45,6 +59,7 @@ export function ItineraryItem({
 }: Props) {
   const { hoveredItemId, selectedItemId, setHoveredItem, setSelectedItem } =
     useUIStore();
+  const { t, loc } = useI18n();
   const isHover = hoveredItemId === item.id;
   const isSelected = selectedItemId === item.id;
 
@@ -72,7 +87,7 @@ export function ItineraryItem({
     item.cost_total != null
       ? formatCurrency(item.cost_total)
       : item.cost_estimate_per_person != null
-        ? `${formatCurrency(item.cost_estimate_per_person)}/pp`
+        ? `${formatCurrency(item.cost_estimate_per_person)}${t("unit.perPerson")}`
         : "";
   const emoji = item.icon ?? TYPE_EMOJI[item.type] ?? "◇";
 
@@ -106,19 +121,19 @@ export function ItineraryItem({
             <span
               className="inline-flex items-center justify-center shrink-0 w-5 h-5 rounded-full text-[10px] font-bold text-white tabular-nums ring-1 ring-white dark:ring-zinc-900"
               style={{ background: dayColor ?? "#737373" }}
-              aria-label={`Stop ${seq}`}
+              aria-label={t("a11y.stop", { n: seq })}
             >
               {seq}
             </span>
           )}
           <span className="text-base leading-none">{emoji}</span>
           <h4 className="font-medium text-sm text-zinc-900 dark:text-zinc-100 truncate">
-            {item.title}
+            {loc(item.title, item.title_en)}
           </h4>
         </div>
         {place && (
           <div className="text-xs text-zinc-500 truncate">
-            {place.name}
+            {loc(place.name, place.name_en)}
             {place.rating != null && (
               <span className="ml-2 text-amber-600">
                 ★ {place.rating.toFixed(1)}
@@ -128,7 +143,7 @@ export function ItineraryItem({
         )}
         {item.notes && (
           <p className="text-xs text-zinc-500 mt-1 line-clamp-2">
-            {item.notes}
+            {loc(item.notes, item.notes_en)}
           </p>
         )}
         <div className="flex items-center gap-2 mt-1 flex-wrap">
@@ -139,17 +154,17 @@ export function ItineraryItem({
           )}
           {item.tags.includes("must-book") && (
             <span className="text-xs px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200">
-              must-book
+              {t("tag.mustBook")}
             </span>
           )}
           {item.tags.includes("anchor") && (
             <span className="text-xs px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
-              anchor
+              {t("tag.anchor")}
             </span>
           )}
           {item.tags.includes("splurge") && (
             <span className="text-xs px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200">
-              splurge
+              {t("tag.splurge")}
             </span>
           )}
           {item.booking_url && (
@@ -165,7 +180,9 @@ export function ItineraryItem({
               )}
               onClick={(e) => e.stopPropagation()}
             >
-              {item.tags.includes("must-book") ? "Book Now →" : "book →"}
+              {item.tags.includes("must-book")
+                ? t("action.bookNow")
+                : t("action.book")}
             </a>
           )}
         </div>
@@ -195,6 +212,7 @@ function TransitItemRow({
   onClick,
   index,
 }: TransitItemRowProps) {
+  const { t, loc } = useI18n();
   const start = formatTime(item.time_window?.start ?? null);
   const isFlight = item.type === "flight";
   const emoji =
@@ -244,7 +262,7 @@ function TransitItemRow({
             {item.vehicle_id && (
               <span
                 className="inline-flex items-center px-1.5 py-0.5 rounded bg-sky-100 dark:bg-sky-900/50 text-sky-800 dark:text-sky-200 font-mono text-[10px] font-semibold tracking-wider"
-                title="Flight number"
+                title={t("flight.number")}
               >
                 {item.vehicle_id}
               </span>
@@ -255,11 +273,11 @@ function TransitItemRow({
             {arr && (
               <>
                 <span className="text-zinc-400">·</span>
-                <span className="text-zinc-500">Depart</span>
+                <span className="text-zinc-500">{t("flight.depart")}</span>
                 <span className="font-medium">
                   {dep} {depTz}
                 </span>
-                <span className="text-zinc-500">→ Arrive</span>
+                <span className="text-zinc-500">→ {t("flight.arrive")}</span>
                 <span className="font-medium">
                   {arr} {arrTz}
                 </span>
@@ -268,7 +286,7 @@ function TransitItemRow({
           </div>
           {item.notes && (
             <p className="text-xs text-zinc-500 mt-1 line-clamp-2">
-              {item.notes}
+              {loc(item.notes, item.notes_en)}
             </p>
           )}
           {item.cost_total != null && (
@@ -297,12 +315,13 @@ function TransitItemRow({
       <span className="text-sm">{emoji}</span>
       <span className="flex-1 truncate">
         <span className="text-zinc-500">{start && `${start} · `}</span>
-        {item.mode === "walking"
-          ? "Walk"
-          : item.mode === "driving"
-            ? "Drive"
-            : (item.mode ?? "Transit")}{" "}
-        {from?.name?.split(" (")[0]} → {to?.name?.split(" (")[0]}
+        {item.mode
+          ? MODE_LABEL_KEY[item.mode]
+            ? t(MODE_LABEL_KEY[item.mode])
+            : item.mode
+          : t("transit.transit")}{" "}
+        {loc(from?.name, from?.name_en).split(" (")[0]} →{" "}
+        {loc(to?.name, to?.name_en).split(" (")[0]}
       </span>
       {item.duration_seconds != null && (
         <span className="font-medium tabular-nums">

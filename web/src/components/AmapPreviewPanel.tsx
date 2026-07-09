@@ -2,6 +2,7 @@ import { ExternalLink, ImageOff, MapPin, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import type { LocationPreview, Place } from "@/lib/types";
 
 interface AmapPreviewPanelProps {
@@ -23,6 +24,7 @@ export function AmapPreviewPanel({
   title,
   onClose,
 }: AmapPreviewPanelProps) {
+  const { t, loc } = useI18n();
   const [preview, setPreview] = useState<LocationPreview | null | undefined>(
     undefined,
   );
@@ -60,21 +62,22 @@ export function AmapPreviewPanel({
 
   if (!point) return null;
 
-  const panelTitle = title ?? place.name;
-  const showPlaceName = title != null && title !== place.name;
-  const badge = isPanorama ? "百度全景" : "高德实拍";
-  const linkLabel = isPanorama ? "打开百度全景" : "在高德地图中查看";
+  const placeName = loc(place.name, place.name_en);
+  const panelTitle = title ?? placeName;
+  const showPlaceName = title != null && title !== placeName;
+  const badge = isPanorama ? t("amap.badgeBaidu") : t("amap.badgeAmap");
+  const linkLabel = isPanorama ? t("amap.openBaiduPano") : t("amap.viewOnAmap");
 
   return (
     <aside className="absolute bottom-3 left-3 right-3 z-40 overflow-hidden rounded-md border border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-zinc-950 sm:bottom-auto sm:left-auto sm:right-4 sm:top-4 sm:w-96">
       {/* Header */}
       <div className="flex items-center justify-between border-b border-zinc-200 px-3 py-2 dark:border-zinc-800">
         <span className="text-xs font-medium leading-none text-zinc-500">
-          {isPanorama ? "全景 / Panorama" : "国内预览 / Preview"}
+          {isPanorama ? t("amap.panorama") : t("amap.domesticPreview")}
         </span>
         <button
           type="button"
-          aria-label="Close panel"
+          aria-label={t("sv.close")}
           onClick={onClose}
           className="inline-flex size-7 items-center justify-center rounded-full text-zinc-500 transition-colors hover:bg-zinc-100 dark:hover:bg-zinc-800"
         >
@@ -94,7 +97,7 @@ export function AmapPreviewPanel({
             <img
               key={photoUrl}
               src={photoUrl}
-              alt={`Preview of ${place.name}`}
+              alt={t("amap.previewAlt", { name: placeName })}
               className="h-full w-full object-cover"
               onError={() => setFailedPhoto(true)}
             />
@@ -103,7 +106,7 @@ export function AmapPreviewPanel({
             </div>
             {mapsUrl && (
               <div className="absolute bottom-3 right-3 flex items-center gap-1 rounded-full bg-black/70 px-3 py-1 text-xs font-medium text-white">
-                {isPanorama ? "打开全景" : "在高德查看"}
+                {isPanorama ? t("amap.openPano") : t("amap.viewAmapShort")}
                 <ExternalLink className="size-3" aria-hidden="true" />
               </div>
             )}
@@ -112,7 +115,7 @@ export function AmapPreviewPanel({
           <div className="flex h-full items-center justify-center px-6 text-center text-sm text-zinc-500 dark:text-zinc-400">
             <div>
               <ImageOff className="mx-auto mb-2 size-5" aria-hidden="true" />
-              {preview === undefined ? "Loading…" : "无全景/照片 / No preview"}
+              {preview === undefined ? t("state.loading") : t("amap.noPreview")}
             </div>
           </div>
         )}
@@ -126,13 +129,15 @@ export function AmapPreviewPanel({
           </h2>
           {showPlaceName && (
             <div className="mt-0.5 truncate text-xs font-medium text-zinc-600 dark:text-zinc-300">
-              {place.name}
+              {placeName}
             </div>
           )}
           {place.address && (
             <div className="mt-1 flex min-w-0 items-start gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
               <MapPin className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-              <span className="line-clamp-2">{place.address}</span>
+              <span className="line-clamp-2">
+                {loc(place.address, place.address_en)}
+              </span>
             </div>
           )}
         </div>

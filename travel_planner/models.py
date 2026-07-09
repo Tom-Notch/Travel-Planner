@@ -69,7 +69,9 @@ class Place(BaseModel):
 
     id: str  # internal slug, e.g. "pearl-harbor-uss-arizona"
     name: str
+    name_en: str | None = None  # optional English display name (geocoding still uses `name`)
     address: str | None = None
+    address_en: str | None = None
     lat: float | None = None
     lng: float | None = None
     google_place_id: str | None = None
@@ -97,7 +99,9 @@ class Item(BaseModel):
     id: str
     type: ItemType = ItemType.ACTIVITY
     title: str
+    title_en: str | None = None  # optional English display title
     notes: str = ""
+    notes_en: str | None = None
 
     # Activity items: place_id is where you are.
     # Transit / flight items: from_place_id → to_place_id; place_id mirrors to_place_id.
@@ -186,7 +190,9 @@ class DayPacing(StrEnum):
 class Day(BaseModel):
     date: date
     title: str | None = None  # e.g., "Pearl Harbor + Luau"
+    title_en: str | None = None
     base: str | None = None  # e.g., "Waikiki", "Kona"
+    base_en: str | None = None
     primary_timezone: str = "Pacific/Honolulu"  # the day's dominant TZ
     pacing: DayPacing | None = None  # None = inherit trip default
     items: list[Item] = Field(default_factory=list)
@@ -197,6 +203,7 @@ class Day(BaseModel):
     # leg so every adjacent pair of stops is connected by a real route.
     connections: list[Item] = Field(default_factory=list)
     notes: str = ""
+    notes_en: str | None = None
 
 
 class Reservation(BaseModel):
@@ -215,6 +222,7 @@ class Reservation(BaseModel):
 
 class Base(BaseModel):
     name: str
+    name_en: str | None = None
     nights: list[date]
     place_ref: str | None = None
 
@@ -230,9 +238,11 @@ class Budget(BaseModel):
 class TripMetadata(BaseModel):
     id: str
     title: str
+    title_en: str | None = None
     start_date: date
     end_date: date
     primary_destination: str
+    primary_destination_en: str | None = None
     timezone_default: str = "UTC"
     currency: str = "USD"
 

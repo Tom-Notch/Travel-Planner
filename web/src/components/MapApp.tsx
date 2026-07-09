@@ -2,13 +2,17 @@ import { useEffect, useMemo, useState } from "react";
 
 import { AmapTripMap } from "./AmapTripMap";
 import { DayList } from "./DayList";
+import { LanguageToggle } from "./LanguageToggle";
+import { MobileDayDock } from "./MobileDayDock";
 import { TripMap } from "./TripMap";
 import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import type { MapProvider, MapsKeyResponse } from "@/lib/types";
 import { useTripStore } from "@/stores/trip";
 
 export function MapApp() {
   const { bundle, loading, error, load } = useTripStore();
+  const { t, locale, loc } = useI18n();
   const [mapsCfg, setMapsCfg] = useState<MapsKeyResponse | null>(null);
   const [activeProvider, setActiveProvider] = useState<MapProvider | null>(
     null,
@@ -21,6 +25,13 @@ export function MapApp() {
       .then(setMapsCfg)
       .catch(() => setMapsCfg({ provider: "google", key: "" }));
   }, [load]);
+
+  // Keep the document language in sync for a11y / SEO.
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.documentElement.lang = locale === "zh" ? "zh-CN" : "en";
+    }
+  }, [locale]);
 
   const availableProviders = useMemo<MapProvider[]>(() => {
     if (!mapsCfg) return [];
@@ -51,19 +62,21 @@ export function MapApp() {
 
   if (loading) {
     return (
-      <div className="h-screen flex items-center justify-center text-zinc-500">
-        Loading…
+      <div className="h-dvh flex items-center justify-center text-zinc-500">
+        {t("state.loading")}
       </div>
     );
   }
   if (error) {
     return (
-      <div className="h-screen flex items-center justify-center text-red-600 p-8 text-center">
+      <div className="h-dvh flex items-center justify-center text-red-600 p-8 text-center">
         <div>
-          <div className="font-semibold mb-2">Backend not reachable</div>
+          <div className="font-semibold mb-2">
+            {t("state.backendUnreachable")}
+          </div>
           <div className="text-sm">{error}</div>
           <div className="text-xs text-zinc-500 mt-4">
-            Start it with{" "}
+            {t("state.startItWith")}{" "}
             <code className="bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5 rounded">
               travel-planner serve
             </code>
@@ -75,8 +88,8 @@ export function MapApp() {
   }
   if (!bundle) {
     return (
-      <div className="h-screen flex items-center justify-center text-zinc-500">
-        No active trip. Run{" "}
+      <div className="h-dvh flex items-center justify-center text-zinc-500">
+        {t("state.noActiveTrip")}{" "}
         <code className="ml-1 bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5 rounded">
           travel-planner snapshot load &lt;name&gt;
         </code>
@@ -86,13 +99,27 @@ export function MapApp() {
   }
 
   return (
-    <div className="h-screen w-screen grid grid-cols-[420px_1fr] bg-zinc-50 dark:bg-zinc-950">
-      <aside className="overflow-y-auto border-r border-zinc-200 dark:border-zinc-800">
+    <div className="relative h-dvh w-screen bg-zinc-50 dark:bg-zinc-950 md:grid md:grid-cols-[420px_1fr]">
+      {/* Mobile top bar: title on the left, language toggle on the right */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex md:hidden">
+        <div className="pointer-events-auto m-2 flex min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-xl border border-zinc-200/80 bg-white/90 py-1.5 pl-3 pr-1.5 shadow-sm backdrop-blur-md dark:border-zinc-800/80 dark:bg-zinc-950/90">
+          <span className="min-w-0 flex-1 truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+            {loc(bundle.trip.metadata.title, bundle.trip.metadata.title_en)}
+          </span>
+          <LanguageToggle variant="bare" />
+        </div>
+      </div>
+
+      <aside className="hidden overflow-y-auto border-r border-zinc-200 md:block dark:border-zinc-800">
         <DayList trip={bundle.trip} />
       </aside>
-      <main className="relative">
+      <main className="relative h-full w-full">
+        {/* Desktop language toggle floats over the map top-right */}
+        <div className="absolute right-3 top-3 z-20 hidden md:flex">
+          <LanguageToggle />
+        </div>
         {availableProviders.length > 1 && (
-          <div className="absolute left-3 top-3 z-20 inline-flex rounded-md border border-zinc-200 bg-white p-0.5 shadow-sm dark:border-zinc-800 dark:bg-zinc-950">
+          <div className="absolute left-3 top-14 z-20 inline-flex rounded-md border border-zinc-200 bg-white p-0.5 shadow-sm md:top-3 dark:border-zinc-800 dark:bg-zinc-950">
             {(["google", "amap"] as MapProvider[]).map((provider) => (
               <button
                 key={provider}
@@ -111,7 +138,7 @@ export function MapApp() {
         )}
         {mapsCfg === null ? (
           <div className="h-full flex items-center justify-center text-zinc-500 text-sm">
-            Loading map…
+            {t("state.loadingMap")}
           </div>
         ) : currentProvider === "amap" ? (
           mapsCfg.amap_js_key ? (
@@ -119,12 +146,11 @@ export function MapApp() {
           ) : (
             <div className="h-full flex items-center justify-center text-zinc-500 text-sm p-8 text-center">
               <div>
-                <div className="font-medium mb-1">高德地图 key 未设置。</div>
+                <div className="font-medium mb-1">
+                  {t("state.amapKeyMissing")}
+                </div>
                 <div className="text-xs">
-                  Add <code>AMAP_JS_KEY=…</code> to <code>.env</code> and
-                  restart the server to enable the 高德 alternative.
-                  <br />
-                  The day-list view still works without a map.
+                  <code>AMAP_JS_KEY=…</code> — {t("state.mapKeyHint")}
                 </div>
               </div>
             </div>
@@ -134,17 +160,17 @@ export function MapApp() {
         ) : (
           <div className="h-full flex items-center justify-center text-zinc-500 text-sm p-8 text-center">
             <div>
-              <div className="font-medium mb-1">Google Maps key not set.</div>
+              <div className="font-medium mb-1">
+                {t("state.googleKeyMissing")}
+              </div>
               <div className="text-xs">
-                Drop your key into <code>.env</code> as{" "}
-                <code>GOOGLE_MAPS_API_KEY=…</code> and restart the server.
-                <br />
-                The day-list view still works without a map.
+                <code>GOOGLE_MAPS_API_KEY=…</code> — {t("state.mapKeyHint")}
               </div>
             </div>
           </div>
         )}
       </main>
+      <MobileDayDock trip={bundle.trip} className="md:hidden" />
     </div>
   );
 }

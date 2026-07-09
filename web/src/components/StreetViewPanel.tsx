@@ -2,6 +2,7 @@ import { ExternalLink, ImageOff, MapPin, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import {
   googleMapsPlaceUrl,
   streetViewClickUrl,
@@ -24,6 +25,7 @@ export function StreetViewPanel({
   apiKey,
   onClose,
 }: StreetViewPanelProps) {
+  const { t, loc } = useI18n();
   const [activeTab, setActiveTab] = useState<Tab>("photo");
   const [failedPhoto, setFailedPhoto] = useState(false);
   const [failedStreet, setFailedStreet] = useState(false);
@@ -87,8 +89,9 @@ export function StreetViewPanel({
 
   if (!point || !streetUrl) return null;
 
-  const panelTitle = title ?? place.name;
-  const showPlaceName = title != null && title !== place.name;
+  const placeName = loc(place.name, place.name_en);
+  const panelTitle = title ?? placeName;
+  const showPlaceName = title != null && title !== placeName;
 
   return (
     <aside className="absolute bottom-3 left-3 right-3 z-10 overflow-hidden rounded-md border border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-zinc-950 sm:bottom-auto sm:left-auto sm:right-4 sm:top-4 sm:w-96">
@@ -105,12 +108,12 @@ export function StreetViewPanel({
                 : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
             }`}
           >
-            {tab === "photo" ? "Photo" : "Google Street View ↗"}
+            {tab === "photo" ? t("sv.photo") : t("sv.streetViewTab")}
           </button>
         ))}
         <button
           type="button"
-          aria-label="Close panel"
+          aria-label={t("sv.close")}
           onClick={onClose}
           className="ml-auto inline-flex size-7 items-center justify-center rounded-full text-zinc-500 transition-colors hover:bg-zinc-100 dark:hover:bg-zinc-800"
         >
@@ -126,19 +129,21 @@ export function StreetViewPanel({
               <img
                 key={photoUrl}
                 src={photoUrl}
-                alt={`Photo of ${place.name}`}
+                alt={t("sv.photoAlt", { name: placeName })}
                 className="h-full w-full object-cover"
                 onError={() => setFailedPhoto(true)}
               />
               <div className="absolute left-3 top-3 rounded-full bg-white/90 px-2 py-0.5 text-xs font-medium text-zinc-900 shadow-sm">
-                {isActualPlacePhoto ? "Place photo" : "Street View preview"}
+                {isActualPlacePhoto
+                  ? t("sv.placePhoto")
+                  : t("sv.streetPreview")}
               </div>
             </>
           ) : (
             <div className="flex h-full items-center justify-center px-6 text-center text-sm text-zinc-500 dark:text-zinc-400">
               <div>
                 <ImageOff className="mx-auto mb-2 size-5" aria-hidden="true" />
-                {preview === undefined ? "Loading…" : "No preview available"}
+                {preview === undefined ? t("state.loading") : t("sv.noPreview")}
               </div>
             </div>
           )}
@@ -157,7 +162,7 @@ export function StreetViewPanel({
             <img
               key={streetImageUrl}
               src={streetImageUrl}
-              alt={`Street View near ${place.name}`}
+              alt={t("sv.streetAlt", { name: placeName })}
               className="h-full w-full object-cover"
               onError={() => setFailedStreet(true)}
             />
@@ -165,12 +170,12 @@ export function StreetViewPanel({
             <div className="flex h-full items-center justify-center px-6 text-center text-sm text-zinc-500 dark:text-zinc-400">
               <div>
                 <ImageOff className="mx-auto mb-2 size-5" aria-hidden="true" />
-                Street View unavailable
+                {t("sv.streetUnavailable")}
               </div>
             </div>
           )}
           <div className="absolute bottom-3 right-3 flex items-center gap-1 rounded-full bg-black/70 px-3 py-1 text-xs font-medium text-white">
-            Open interactive <ExternalLink className="size-3" />
+            {t("sv.openInteractive")} <ExternalLink className="size-3" />
           </div>
         </a>
       )}
@@ -183,13 +188,15 @@ export function StreetViewPanel({
           </h2>
           {showPlaceName && (
             <div className="mt-0.5 truncate text-xs font-medium text-zinc-600 dark:text-zinc-300">
-              {place.name}
+              {placeName}
             </div>
           )}
           {place.address && (
             <div className="mt-1 flex min-w-0 items-start gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
               <MapPin className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-              <span className="line-clamp-2">{place.address}</span>
+              <span className="line-clamp-2">
+                {loc(place.address, place.address_en)}
+              </span>
             </div>
           )}
         </div>
@@ -201,7 +208,7 @@ export function StreetViewPanel({
             rel="noopener noreferrer"
             className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md bg-zinc-950 px-3 text-xs font-medium text-white transition-colors hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
           >
-            Google Street View
+            {t("sv.googleStreetView")}
             <ExternalLink className="size-3.5" aria-hidden="true" />
           </a>
           {mapsUrl && (
@@ -211,7 +218,7 @@ export function StreetViewPanel({
               rel="noopener noreferrer"
               className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md border border-zinc-200 px-3 text-xs font-medium text-zinc-800 transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-900"
             >
-              Google Maps
+              {t("sv.googleMaps")}
               <ExternalLink className="size-3.5" aria-hidden="true" />
             </a>
           )}
