@@ -321,6 +321,30 @@ def item_add(
     console.print(f"[green]✓[/] item {item_id} added to {day_date}")
 
 
+@app.command("providers")
+def providers_list() -> None:
+    """List registered data providers + whether each has credentials."""
+    import travel_planner.providers as _providers  # noqa: F401 - registers on import
+    from travel_planner.providers import registry
+
+    s = Settings()
+    table = Table(title="Providers", show_header=True)
+    for col in ("kind", "id", "regions", "available", "notes"):
+        table.add_column(col)
+    for kind in ("geo", "guide", "booking"):
+        for provider in registry.all_of(kind):
+            caps = provider.capabilities()
+            avail = provider.is_available(s)
+            table.add_row(
+                kind,
+                provider.id,
+                ",".join(sorted(caps.regions)),
+                "[green]yes[/]" if avail else "[yellow]no key[/]",
+                caps.notes,
+            )
+    console.print(table)
+
+
 def _stitch_connections(snapshot_dir: Path) -> None:
     """Fetch + cache a real driving route for every consecutive stop pair.
 
