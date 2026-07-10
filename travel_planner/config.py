@@ -108,6 +108,9 @@ class Settings(BaseSettings):
     SERPAPI_API_KEY: str = ""
     RAPIDAPI_KEY: str = ""
 
+    # Apify actors (optional, used for Xiaohongshu/RedNote research imports)
+    APIFY_TOKEN: str = ""
+
     # Server
     TRAVEL_PLANNER_HOST: str = "127.0.0.1"
     TRAVEL_PLANNER_PORT: int = 8787

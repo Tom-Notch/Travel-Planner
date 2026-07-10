@@ -5,7 +5,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Annotated, Literal, cast
+from typing import Annotated, Any, Literal, cast
 
 import typer
 from dotenv import load_dotenv
@@ -29,10 +29,22 @@ snapshot_app = typer.Typer(help="Manage trip plan snapshots.")
 migrate_app = typer.Typer(help="One-shot migrations from sibling repos.")
 export_app = typer.Typer(help="Export guidebooks and shareable artifacts.")
 flights_app = typer.Typer(help="Search and cache flight prices.")
+xhs_app = typer.Typer(help="Research Xiaohongshu/RedNote notes via Apify.")
+route_app = typer.Typer(help="Fetch and verify real routes for the active plan.")
+plan_app = typer.Typer(help="Author a plan: scaffold, then add places/days/items.")
+place_app = typer.Typer(help="Add geocoded places to the active plan.")
+day_app = typer.Typer(help="Add days to the active plan.")
+item_app = typer.Typer(help="Add itinerary items to a day.")
 app.add_typer(snapshot_app, name="snapshot")
 app.add_typer(migrate_app, name="migrate")
 app.add_typer(export_app, name="export")
 app.add_typer(flights_app, name="flights")
+app.add_typer(xhs_app, name="xhs")
+app.add_typer(route_app, name="route")
+app.add_typer(plan_app, name="plan")
+app.add_typer(place_app, name="place")
+app.add_typer(day_app, name="day")
+app.add_typer(item_app, name="item")
 console = Console()
 
 
@@ -54,6 +66,7 @@ def version() -> None:
         ("LITEAPI_API_KEY", bool(s.LITEAPI_API_KEY)),
         ("SERPAPI_API_KEY", bool(s.SERPAPI_API_KEY)),
         ("RAPIDAPI_KEY", bool(s.RAPIDAPI_KEY)),
+        ("APIFY_TOKEN", bool(s.APIFY_TOKEN)),
     ]
     for name, present in pairs:
         table.add_row(name, "[green]present[/]" if present else "[yellow]blank → fallback[/]")
@@ -147,6 +160,165 @@ def verify(
         console.print(f"  [red]•[/] {v}")
     if strict:
         raise typer.Exit(1)
+
+
+@route_app.command("backfill")
+def route_backfill(
+    provider: str = typer.Option(
+        "auto",
+        "--provider",
+        help="auto (region-detect) | google | amap.",
+    ),
+) -> None:
+    """Fetch real driving/walking polylines for every surface leg (idempotent).
+
+    First-class wrapper over the backfill that ``serve`` runs automatically, so
+    an authoring agent can call one command instead of hand-drawing routes.
+    """
+    snapshot_dir = active_snapshot_dir()
+    if provider == "auto":
+        from travel_planner.polyline_backfill import auto_backfill
+
+        filled, skipped = auto_backfill(snapshot_dir)
+        console.print(f"[green]✓[/] route backfill: {filled} filled, {skipped} skipped.")
+        return
+    if provider not in ("google", "amap"):
+        console.print("[red]--provider must be auto | google | amap[/]")
+        raise typer.Exit(2)
+    from typing import cast
+
+    from travel_planner.polyline_backfill import backfill_snapshot
+
+    backfill_snapshot(snapshot_dir, provider=cast("Literal['google', 'amap']", provider))
+    console.print(f"[green]✓[/] route backfill done ({provider}).")
+
+
+@route_app.command("verify")
+def route_verify() -> None:
+    """Alias for ``verify`` — prove every surface leg has a real route."""
+    verify(strict=True)
+
+
+@plan_app.command("new")
+def plan_new(
+    slug: str = typer.Argument(..., help="Snapshot slug, e.g. 'hokkaido-2026'."),
+    title: str = typer.Option(..., "--title"),
+    dest: str = typer.Option(..., "--dest", help="Primary destination."),
+    start: str = typer.Option(..., "--start", help="ISO start date."),
+    end: str = typer.Option(..., "--end", help="ISO end date."),
+    timezone: str = typer.Option("Asia/Shanghai", "--tz"),
+    currency: str = typer.Option("CNY", "--currency"),
+) -> None:
+    """Scaffold a new plan (valid trip.yaml + empty days/places) and make it active."""
+    from travel_planner.authoring import AuthoringError, scaffold_plan
+
+    try:
+        snap = scaffold_plan(
+            slug,
+            title=title,
+            destination=dest,
+            start_date=start,
+            end_date=end,
+            timezone=timezone,
+            currency=currency,
+        )
+    except (AuthoringError, ValueError) as exc:
+        console.print(f"[red]✗ {exc}[/]")
+        raise typer.Exit(1) from exc
+    console.print(f"[green]✓[/] created plan [bold]{slug}[/] (active) at {snap}")
+
+
+@place_app.command("add")
+def place_add(
+    place_id: str = typer.Argument(..., help="Place id/slug, e.g. 'sapporo-clock'."),
+    name: str = typer.Option(..., "--name"),
+    query: str = typer.Option(None, "--query", help="Geocoder query (default: --name)."),
+    name_en: str = typer.Option(None, "--name-en"),
+) -> None:
+    """Geocode a place and write places/<id>.json — correct coords, no hand-editing."""
+    from travel_planner.authoring import AuthoringError, add_place
+
+    snap = active_snapshot_dir()
+    try:
+        place = add_place(snap, place_id, name=name, query=query, name_en=name_en)
+    except (AuthoringError, ValueError) as exc:
+        console.print(f"[red]✗ {exc}[/]")
+        raise typer.Exit(1) from exc
+    console.print(f"[green]✓[/] {place_id}: {place.lat:.5f},{place.lng:.5f} — {place.address}")
+
+
+@day_app.command("add")
+def day_add(
+    day_date: str = typer.Argument(..., help="ISO date, e.g. '2026-08-01'."),
+    title: str = typer.Option(None, "--title"),
+    base: str = typer.Option(None, "--base"),
+    timezone: str = typer.Option("Asia/Shanghai", "--tz"),
+) -> None:
+    """Create a validated, empty day."""
+    from travel_planner.authoring import AuthoringError, add_day
+
+    snap = active_snapshot_dir()
+    try:
+        add_day(snap, day_date, title=title, base=base, timezone=timezone)
+    except (AuthoringError, ValueError) as exc:
+        console.print(f"[red]✗ {exc}[/]")
+        raise typer.Exit(1) from exc
+    console.print(f"[green]✓[/] day {day_date} added")
+
+
+@item_app.command("add")
+def item_add(
+    day_date: str = typer.Argument(..., help="ISO date of the day."),
+    item_id: str = typer.Option(..., "--id"),
+    title: str = typer.Option(..., "--title"),
+    item_type: str = typer.Option(
+        "activity",
+        "--type",
+        help="activity|transit|meal|lodging_check|flight|free_time|note",
+    ),
+    place: str = typer.Option(None, "--place", help="place_id for activities."),
+    from_place: str = typer.Option(None, "--from", help="from_place_id (transit/flight)."),
+    to_place: str = typer.Option(None, "--to", help="to_place_id (transit/flight)."),
+    mode: str = typer.Option(None, "--mode", help="driving|walking|taxi|… (transit)."),
+    start: str = typer.Option(None, "--start", help="HH:MM start."),
+    end: str = typer.Option(None, "--end", help="HH:MM end."),
+    notes: str = typer.Option("", "--notes"),
+    tags: list[str] | None = typer.Option(  # noqa: B008
+        None, "--tag", help="Repeatable."
+    ),
+) -> None:
+    """Append a validated item; route geometry is filled later by `route backfill`."""
+    from travel_planner.authoring import AuthoringError, add_item
+
+    snap = active_snapshot_dir()
+    item: dict[str, Any] = {
+        "id": item_id,
+        "type": item_type,
+        "title": title,
+        "notes": notes,
+        "tags": tags or [],
+    }
+    if place:
+        item["place_id"] = place
+    if from_place:
+        item["from_place_id"] = from_place
+    if to_place:
+        item["to_place_id"] = to_place
+    if mode:
+        item["mode"] = mode
+    if start or end:
+        tw: dict[str, str] = {}
+        if start:
+            tw["start"] = start if len(start) > 5 else f"{start}:00"
+        if end:
+            tw["end"] = end if len(end) > 5 else f"{end}:00"
+        item["time_window"] = tw
+    try:
+        add_item(snap, day_date, item)
+    except (AuthoringError, ValueError) as exc:
+        console.print(f"[red]✗ {exc}[/]")
+        raise typer.Exit(1) from exc
+    console.print(f"[green]✓[/] item {item_id} added to {day_date}")
 
 
 def _stitch_connections(snapshot_dir: Path) -> None:
@@ -549,6 +721,109 @@ def flights_clear_cache(
     )
     FlightSearchClient().clear_cache(params)
     console.print(f"[green]✓[/] Cache cleared for {origin.upper()}→{destination.upper()} on {date}")
+
+
+@xhs_app.command("search")
+def xhs_search(
+    keywords: Annotated[
+        list[str],
+        typer.Argument(help="One or more Xiaohongshu search keywords."),
+    ],
+    max_pages: Annotated[
+        int,
+        typer.Option("--max-pages", "-p", min=1, max=50, help="Search pages per keyword."),
+    ] = 1,
+    run: Annotated[
+        bool,
+        typer.Option(
+            "--run",
+            help="Actually call the paid Apify actor. Without this, only estimate cost.",
+        ),
+    ] = False,
+    output: Annotated[
+        Path | None,
+        typer.Option(
+            "--output",
+            "-o",
+            help="Cache JSON path. Defaults to plans/cache/xiaohongshu/search-<timestamp>.json.",
+        ),
+    ] = None,
+    env_file: Annotated[
+        Path | None,
+        typer.Option(
+            "--env-file",
+            help="Optional extra .env file to load before reading APIFY_TOKEN.",
+        ),
+    ] = None,
+    actor_id: Annotated[
+        str,
+        typer.Option(
+            "--actor",
+            help="Apify actor id, either user/name or user~name.",
+        ),
+    ] = "sian.agency/xiaohongshu-rednote-scraper",
+) -> None:
+    """Search Xiaohongshu notes and cache planning candidates.
+
+    The command defaults to a dry-run cost estimate because the underlying
+    Apify actor is pay-per-result. Add --run once the keyword/page cap looks
+    right.
+    """
+    from datetime import datetime
+
+    from travel_planner.config import CACHE_DIR
+    from travel_planner.sources.xiaohongshu import (
+        XiaohongshuApifyClient,
+        estimate_search_cost_usd,
+        write_notes_cache,
+    )
+
+    if env_file:
+        load_dotenv(env_file, override=False)
+
+    estimate = estimate_search_cost_usd(len(keywords), max_pages)
+    console.print(
+        f"[bold]XHS search estimate[/]: {len(keywords)} keyword(s) × {max_pages} page(s) "
+        f"≈ [green]${estimate:.2f}[/] max-ish with the default actor"
+    )
+    if not run:
+        console.print("[yellow]Dry run only.[/] Add --run to call Apify and write cache.")
+        return
+
+    s = Settings()
+    if not s.APIFY_TOKEN:
+        console.print("[red]No APIFY_TOKEN found.[/] Set it in .env or pass --env-file.")
+        raise typer.Exit(1)
+
+    if output is None:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        output = CACHE_DIR / "xiaohongshu" / f"search-{stamp}.json"
+
+    with console.status("Searching Xiaohongshu via Apify..."):
+        client = XiaohongshuApifyClient(token=s.APIFY_TOKEN, actor_id=actor_id)
+        notes = client.search_notes(keywords=list(keywords), max_pages=max_pages)
+        path = write_notes_cache(notes, output)
+
+    table = Table(title=f"Xiaohongshu candidates ({len(notes)})", show_header=True)
+    table.add_column("#", style="dim", width=3)
+    table.add_column("Keyword")
+    table.add_column("Title")
+    table.add_column("Likes", justify="right")
+    table.add_column("Saves", justify="right")
+    table.add_column("Author")
+    for i, note in enumerate(notes[:15], 1):
+        table.add_row(
+            str(i),
+            note.keyword,
+            note.title[:42],
+            str(note.liked_count or 0),
+            str(note.collected_count or 0),
+            note.user_name[:18],
+        )
+    console.print(table)
+    console.print(f"[green]✓[/] Wrote {path}")
+    if len(notes) > 15:
+        console.print(f"[dim]Showing first 15 of {len(notes)} notes.[/]")
 
 
 @app.command("check-urls")

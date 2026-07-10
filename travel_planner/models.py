@@ -10,7 +10,7 @@ from datetime import date, datetime, time
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, ValidationInfo, model_validator
 
 
 class ItemType(StrEnum):
@@ -146,7 +146,7 @@ class Item(BaseModel):
     icon: str | None = None
 
     @model_validator(mode="after")
-    def _validate_route(self) -> Item:
+    def _validate_route(self, info: ValidationInfo) -> Item:
         """Enforce real route geometry for road transit (no straight lines).
 
         Exempt: train, plane, subway (teleport modes render as honest straight
@@ -159,6 +159,11 @@ class Item(BaseModel):
         The frontend (`transitPath`) and `route_guarantee.verify_snapshot_routes`
         enforce the same rule; keep all three in sync.
         """
+        # Authoring writes transit items before `route backfill` fills their
+        # polylines; callers pass context={"skip_route_check": True} then, and
+        # `verify` / load-time (no context) still enforce the guarantee.
+        if info.context and info.context.get("skip_route_check"):
+            return self
         # Trains, planes, and subways legitimately render as straight lines;
         # every other transit mode MUST carry a real routed polyline.
         if self.type == ItemType.FLIGHT:

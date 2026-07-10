@@ -147,6 +147,11 @@ def _run_backfill(
         for item in items:
             if item.get("type") != "transit":
                 continue
+            # Teleport modes (train/subway/flight) render as honest straight
+            # lines between stations — never backfill a winding driving route
+            # for them (keeps in sync with Item._validate_route's exemptions).
+            if (item.get("mode") or "") in {"train", "subway", "flight"}:
+                continue
             from_id = item.get("from_place_id")
             to_id = item.get("to_place_id")
             if not from_id or not to_id or from_id == to_id:
