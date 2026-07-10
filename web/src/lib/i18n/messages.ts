@@ -27,6 +27,11 @@ const zh = {
 
   // Controls
   "control.language": "语言",
+  "control.mapProvider": "地图",
+  "control.theme": "主题",
+  "theme.light": "浅色",
+  "theme.system": "跟随系统",
+  "theme.dark": "深色",
 
   // Day card
   "day.noItems": "今天还没有安排 —— 让 agent 加点吧。",
@@ -117,6 +122,11 @@ const en: Record<MessageKey, string> & {
     "Add the key to .env and restart the server to enable it; the day-list view still works without a map.",
 
   "control.language": "Language",
+  "control.mapProvider": "Map",
+  "control.theme": "Theme",
+  "theme.light": "Light",
+  "theme.system": "System",
+  "theme.dark": "Dark",
 
   "day.noItems": "No items yet — ask the agent to add some.",
 

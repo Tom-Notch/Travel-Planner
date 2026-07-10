@@ -1,8 +1,24 @@
 @import "tailwindcss";
 @import "@fontsource-variable/geist";
 
+/* Class-based dark mode so the theme can be light / dark / system.
+   `system` is implemented by toggling `.dark` on <html> from matchMedia. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   --font-sans: "Geist Variable", system-ui, sans-serif;
+}
+
+:root {
+  --bg: oklch(98% 0 0);
+  --fg: oklch(20% 0 0);
+  color-scheme: light;
+}
+
+.dark {
+  --bg: oklch(15% 0 0);
+  --fg: oklch(95% 0 0);
+  color-scheme: dark;
 }
 
 html,
@@ -13,16 +29,8 @@ body {
   height: 100dvh; /* exclude the mobile browser toolbar so bottom-anchored UI stays visible */
   overflow: hidden;
   font-family: var(--font-sans);
-  background: oklch(98% 0 0);
-  color: oklch(20% 0 0);
-}
-
-@media (prefers-color-scheme: dark) {
-  html,
-  body {
-    background: oklch(15% 0 0);
-    color: oklch(95% 0 0);
-  }
+  background: var(--bg);
+  color: var(--fg);
 }
 
 * {

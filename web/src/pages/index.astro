@@ -9,6 +9,20 @@ import '@/styles/globals.css';
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Travel Planner</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script is:inline>
+      // Apply the saved theme before first paint to avoid a flash of the wrong
+      // color scheme. Mirrors src/lib/theme.ts (light / dark / system).
+      (function () {
+        try {
+          var t = localStorage.getItem("tp.theme") || "system";
+          var dark =
+            t === "dark" ||
+            (t === "system" &&
+              window.matchMedia("(prefers-color-scheme: dark)").matches);
+          document.documentElement.classList.toggle("dark", dark);
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <MapApp client:only="react" />

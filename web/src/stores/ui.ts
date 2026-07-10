@@ -7,6 +7,13 @@ import {
   syncUrlLocale,
   type Locale,
 } from "@/lib/i18n/locale";
+import {
+  applyThemeClass,
+  detectTheme,
+  persistTheme,
+  resolveDark,
+  type Theme,
+} from "@/lib/theme";
 
 interface UIState {
   /** date of the day currently expanded in the left panel ("YYYY-MM-DD"). */
@@ -17,11 +24,18 @@ interface UIState {
   selectedItemId: string | null;
   /** active UI language; source of truth for i18n. */
   locale: Locale;
+  /** light / dark / system theme preference. */
+  theme: Theme;
+  /** whether the effective theme is dark right now (resolves "system"). */
+  isDark: boolean;
 
   setExpandedDay: (d: string | null) => void;
   setHoveredItem: (id: string | null) => void;
   setSelectedItem: (id: string | null) => void;
   setLocale: (l: Locale) => void;
+  setTheme: (t: Theme) => void;
+  /** Called by the OS-scheme watcher to refresh isDark while on "system". */
+  refreshIsDark: () => void;
 }
 
 const initialLocale = detectLocale();
@@ -30,11 +44,16 @@ const initialLocale = detectLocale();
 setCurrentLocale(initialLocale);
 syncUrlLocale(initialLocale);
 
+const initialTheme = detectTheme();
+applyThemeClass(initialTheme);
+
 export const useUIStore = create<UIState>((set) => ({
   expandedDayDate: null,
   hoveredItemId: null,
   selectedItemId: null,
   locale: initialLocale,
+  theme: initialTheme,
+  isDark: resolveDark(initialTheme),
   setExpandedDay: (d) => set({ expandedDayDate: d }),
   setHoveredItem: (id) => set({ hoveredItemId: id }),
   setSelectedItem: (id) => set({ selectedItemId: id }),
@@ -44,4 +63,14 @@ export const useUIStore = create<UIState>((set) => ({
     syncUrlLocale(l);
     set({ locale: l });
   },
+  setTheme: (t) => {
+    persistTheme(t);
+    applyThemeClass(t);
+    set({ theme: t, isDark: resolveDark(t) });
+  },
+  refreshIsDark: () =>
+    set((s) => {
+      applyThemeClass(s.theme);
+      return { isDark: resolveDark(s.theme) };
+    }),
 }));

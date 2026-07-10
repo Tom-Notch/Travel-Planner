@@ -338,6 +338,9 @@ function startChevronFlow(
   rafRef.current = requestAnimationFrame(tick);
 }
 
+const amapStyle = (dark: boolean): string =>
+  dark ? "amap://styles/dark" : "amap://styles/normal";
+
 export function AmapTripMap({ trip, apiKey }: Props) {
   const { AMap, error } = useAmap(apiKey);
   const {
@@ -346,6 +349,7 @@ export function AmapTripMap({ trip, apiKey }: Props) {
     selectedItemId,
     setSelectedItem,
     locale,
+    isDark,
   } = useUIStore();
 
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -451,7 +455,7 @@ export function AmapTripMap({ trip, apiKey }: Props) {
       zoom: 11,
       center: DEFAULT_CENTER,
       viewMode: "2D",
-      mapStyle: "amap://styles/normal",
+      mapStyle: amapStyle(useUIStore.getState().isDark),
       lang: amapLang(useUIStore.getState().locale),
     });
     mapRef.current = map;
@@ -483,6 +487,12 @@ export function AmapTripMap({ trip, apiKey }: Props) {
     if (!mapReady) return;
     mapRef.current?.setLang?.(amapLang(locale));
   }, [locale, mapReady]);
+
+  // --- Live dark/light basemap switch (Amap setMapStyle is hot-swappable) -
+  useEffect(() => {
+    if (!mapReady) return;
+    mapRef.current?.setMapStyle?.(amapStyle(isDark));
+  }, [isDark, mapReady]);
 
   // --- Rebuild overlays whenever the itinerary or selection changes ------
   useEffect(() => {

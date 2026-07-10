@@ -3,12 +3,15 @@ import { useEffect, useMemo, useState } from "react";
 import { AmapTripMap } from "./AmapTripMap";
 import { DayList } from "./DayList";
 import { LanguageToggle } from "./LanguageToggle";
+import { MapProviderToggle } from "./MapProviderToggle";
 import { MobileDayDock } from "./MobileDayDock";
+import { ThemeToggle } from "./ThemeToggle";
 import { TripMap } from "./TripMap";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import type { MapProvider, MapsKeyResponse } from "@/lib/types";
 import { useTripStore } from "@/stores/trip";
+import { useUIStore } from "@/stores/ui";
 
 export function MapApp() {
   const { bundle, loading, error, load } = useTripStore();
@@ -32,6 +35,16 @@ export function MapApp() {
       document.documentElement.lang = locale === "zh" ? "zh-CN" : "en";
     }
   }, [locale]);
+
+  // Re-apply the theme + refresh isDark when the OS scheme changes (matters
+  // while the preference is "system").
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mql = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => useUIStore.getState().refreshIsDark();
+    mql.addEventListener("change", onChange);
+    return () => mql.removeEventListener("change", onChange);
+  }, []);
 
   const availableProviders = useMemo<MapProvider[]>(() => {
     if (!mapsCfg) return [];
@@ -100,13 +113,12 @@ export function MapApp() {
 
   return (
     <div className="relative h-dvh w-screen bg-zinc-50 dark:bg-zinc-950 md:grid md:grid-cols-[420px_1fr]">
-      {/* Mobile top bar: title on the left, language toggle on the right */}
+      {/* Mobile top bar — full-width title */}
       <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex md:hidden">
-        <div className="pointer-events-auto m-2 flex min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-xl border border-zinc-200/80 bg-white/90 py-1.5 pl-3 pr-1.5 shadow-sm backdrop-blur-md dark:border-zinc-800/80 dark:bg-zinc-950/90">
+        <div className="pointer-events-auto m-2 flex min-w-0 flex-1 items-center overflow-hidden rounded-xl border border-zinc-200/80 bg-white/90 px-3 py-1.5 shadow-sm backdrop-blur-md dark:border-zinc-800/80 dark:bg-zinc-950/90">
           <span className="min-w-0 flex-1 truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
             {loc(bundle.trip.metadata.title, bundle.trip.metadata.title_en)}
           </span>
-          <LanguageToggle variant="bare" />
         </div>
       </div>
 
@@ -114,28 +126,25 @@ export function MapApp() {
         <DayList trip={bundle.trip} />
       </aside>
       <main className="relative h-full w-full">
-        {/* Desktop language toggle floats over the map top-right */}
-        <div className="absolute right-3 top-3 z-20 hidden md:flex">
-          <LanguageToggle />
-        </div>
-        {availableProviders.length > 1 && (
-          <div className="absolute left-3 top-14 z-20 inline-flex rounded-md border border-zinc-200 bg-white p-0.5 shadow-sm md:top-3 dark:border-zinc-800 dark:bg-zinc-950">
-            {(["google", "amap"] as MapProvider[]).map((provider) => (
-              <button
-                key={provider}
-                type="button"
-                onClick={() => setActiveProvider(provider)}
-                className={`h-8 px-3 text-xs font-medium transition-colors ${
-                  currentProvider === provider
-                    ? "rounded bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950"
-                    : "text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-50"
-                }`}
-              >
-                {provider === "google" ? "Google" : "高德"}
-              </button>
-            ))}
+        {/* Unified control bar — language (left) · map (center) · theme (right).
+            On mobile it sits just below the full-width title bar. */}
+        <div className="absolute inset-x-0 top-14 z-30 grid grid-cols-3 items-start px-2 md:top-2">
+          <div className="justify-self-start">
+            <LanguageToggle />
           </div>
-        )}
+          <div className="justify-self-center">
+            {availableProviders.length > 1 && (
+              <MapProviderToggle
+                providers={availableProviders}
+                current={currentProvider}
+                onSelect={setActiveProvider}
+              />
+            )}
+          </div>
+          <div className="justify-self-end">
+            <ThemeToggle />
+          </div>
+        </div>
         {mapsCfg === null ? (
           <div className="h-full flex items-center justify-center text-zinc-500 text-sm">
             {t("state.loadingMap")}

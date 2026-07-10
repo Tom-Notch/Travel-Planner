@@ -147,6 +147,14 @@ export function TripMap({ trip, apiKey }: Props) {
   // language never re-invokes the loader and never crashes the map. The basemap
   // keeps its load-time language; only a full page reload picks up a new one.
   const loaderLocale = freezeGoogleLoaderLocale(locale);
+  // Google's color scheme is a load-time option — freeze it to the theme at
+  // first mount (see comment on the map options below).
+  const [googleColorScheme] = useState<google.maps.MapOptions["colorScheme"]>(
+    () =>
+      (useUIStore.getState().isDark
+        ? "DARK"
+        : "LIGHT") as google.maps.MapOptions["colorScheme"],
+  );
   const { isLoaded } = useJsApiLoader({
     googleMapsApiKey: apiKey,
     id: "travel-planner-google-map",
@@ -432,6 +440,9 @@ export function TripMap({ trip, apiKey }: Props) {
           fullscreenControl: false,
           gestureHandling: "greedy",
           isFractionalZoomEnabled: true,
+          // Google locks the map color scheme at load; frozen to the theme at
+          // first mount (no live hot-switch, unlike Amap).
+          colorScheme: googleColorScheme,
         }}
       >
         {candidatePins.map((p) => {
