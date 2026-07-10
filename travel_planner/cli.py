@@ -35,6 +35,7 @@ plan_app = typer.Typer(help="Author a plan: scaffold, then add places/days/items
 place_app = typer.Typer(help="Add geocoded places to the active plan.")
 day_app = typer.Typer(help="Add days to the active plan.")
 item_app = typer.Typer(help="Add itinerary items to a day.")
+guide_app = typer.Typer(help="Search travel guides via the best available provider.")
 app.add_typer(snapshot_app, name="snapshot")
 app.add_typer(migrate_app, name="migrate")
 app.add_typer(export_app, name="export")
@@ -45,6 +46,7 @@ app.add_typer(plan_app, name="plan")
 app.add_typer(place_app, name="place")
 app.add_typer(day_app, name="day")
 app.add_typer(item_app, name="item")
+app.add_typer(guide_app, name="guide")
 console = Console()
 
 
@@ -319,6 +321,43 @@ def item_add(
         console.print(f"[red]✗ {exc}[/]")
         raise typer.Exit(1) from exc
     console.print(f"[green]✓[/] item {item_id} added to {day_date}")
+
+
+@guide_app.command("search")
+def guide_search(
+    keywords: list[str] = typer.Argument(  # noqa: B008
+        ..., help="Search keywords."
+    ),
+    region: str = typer.Option("CN", "--region", help="CN | INTL."),
+    max_pages: int = typer.Option(1, "--max-pages"),
+    run: bool = typer.Option(False, "--run", help="Actually call the (possibly paid) provider."),
+) -> None:
+    """Search guide notes via the registry-selected provider for the region.
+
+    Credential-gated: with no available provider it degrades to a note, not an
+    error. Dry-run by default; pass --run to execute.
+    """
+    import travel_planner.providers as _providers  # noqa: F401 - registers on import
+    from travel_planner.providers import registry
+
+    providers = registry.available("guide", region=region)
+    if not providers:
+        console.print(
+            f"[yellow]No available guide provider for region {region} "
+            "(check keys via `travel-planner providers`).[/]"
+        )
+        return
+    provider = providers[0]
+    if not run:
+        console.print(
+            f"[dim]Would search [bold]{provider.id}[/] for {list(keywords)} "
+            f"({max_pages} page(s)). Pass --run to execute (may cost $).[/]"
+        )
+        return
+    notes = provider.search(list(keywords), max_pages=max_pages)  # type: ignore[attr-defined]
+    console.print(f"[green]✓[/] {provider.id}: {len(notes)} note(s)")
+    for note in notes[:20]:
+        console.print(f"  • {note.title} — {note.url}")
 
 
 @app.command("providers")

@@ -49,6 +49,10 @@ def test_real_adapters_registered() -> None:
     assert registry.get("guide", "xiaohongshu") is not None
     assert registry.get("booking", "flights") is not None
     assert registry.get("geo", "google") is not None
+    assert registry.get("geo", "amap") is not None
+    # Region selection: geo has a CN provider (amap) and an INTL provider (google).
+    geo_ids = {p.id for p in registry.all_of("geo")}
+    assert {"amap", "google"} <= geo_ids
 
 
 def test_guidenote_normalization() -> None:
