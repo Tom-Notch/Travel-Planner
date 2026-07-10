@@ -1,6 +1,11 @@
 # Provider Harness & Guaranteed Planning Pipeline — Design
 
-> Status: **proposed** (2026-07). Owner: Tom Notch.
+> Status (2026-07): **Phase 1 done** (tool-driven authoring), **Phase 2 done**
+> (registry + unified schemas + adapters), **Phase 4 done** (planning playbook,
+> see `docs/planning-playbook.md`). Phase 3 (uniform registry-backed data
+> commands + dry-run) is largely covered by the existing `xhs`/`flights`
+> commands + `providers`; Phase 5 (frontend MapRenderer registry) is pending.
+> Owner: Tom Notch.
 > This document is the long-term architecture reference. It is written so a
 > _fresh or weak_ agent can pick up any phase and execute it without re-deriving
 > the design. If you change the architecture, update this file first.
