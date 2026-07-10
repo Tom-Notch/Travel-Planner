@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 
-import { AmapTripMap } from "./AmapTripMap";
 import { DayList } from "./DayList";
 import { LanguageToggle } from "./LanguageToggle";
 import { MapProviderToggle } from "./MapProviderToggle";
+import {
+  availableRenderers,
+  defaultProvider,
+  getRenderer,
+} from "./mapRenderers";
 import { MobileDayDock } from "./MobileDayDock";
 import { ThemeToggle } from "./ThemeToggle";
-import { TripMap } from "./TripMap";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import type { MapProvider, MapsKeyResponse } from "@/lib/types";
@@ -46,28 +49,20 @@ export function MapApp() {
     return () => mql.removeEventListener("change", onChange);
   }, []);
 
-  const availableProviders = useMemo<MapProvider[]>(() => {
-    if (!mapsCfg) return [];
-    const providers: MapProvider[] = [];
-    if (mapsCfg.key) providers.push("google");
-    if (mapsCfg.amap_js_key) providers.push("amap");
-    return providers;
-  }, [mapsCfg]);
+  const availableProviders = useMemo<MapProvider[]>(
+    () => (mapsCfg ? availableRenderers(mapsCfg).map((r) => r.id) : []),
+    [mapsCfg],
+  );
 
   useEffect(() => {
     if (!mapsCfg) return;
+    const cfg = mapsCfg;
     setActiveProvider((current) => {
-      if (current === "google" && mapsCfg.key) return current;
-      if (current === "amap" && mapsCfg.amap_js_key) return current;
-      if (mapsCfg.recommended_provider === "amap" && mapsCfg.amap_js_key) {
-        return "amap";
+      // Keep the current choice if it's still available; else pick the default.
+      if (current && availableRenderers(cfg).some((r) => r.id === current)) {
+        return current;
       }
-      if (mapsCfg.recommended_provider === "google" && mapsCfg.key) {
-        return "google";
-      }
-      if (mapsCfg.key) return "google";
-      if (mapsCfg.amap_js_key) return "amap";
-      return "google";
+      return defaultProvider(cfg);
     });
   }, [mapsCfg]);
 
@@ -111,6 +106,12 @@ export function MapApp() {
     );
   }
 
+  // Registry-driven map: the active provider's component + its key.
+  const activeRenderer = mapsCfg ? getRenderer(currentProvider) : undefined;
+  const activeApiKey =
+    mapsCfg && activeRenderer ? activeRenderer.apiKey(mapsCfg) : undefined;
+  const ActiveMap = activeRenderer?.Component;
+
   return (
     <div className="relative h-dvh w-screen bg-zinc-50 dark:bg-zinc-950 md:grid md:grid-cols-[420px_1fr]">
       {/* Mobile top bar — full-width title */}
@@ -149,31 +150,23 @@ export function MapApp() {
           <div className="h-full flex items-center justify-center text-zinc-500 text-sm">
             {t("state.loadingMap")}
           </div>
-        ) : currentProvider === "amap" ? (
-          mapsCfg.amap_js_key ? (
-            <AmapTripMap trip={bundle.trip} apiKey={mapsCfg.amap_js_key} />
-          ) : (
-            <div className="h-full flex items-center justify-center text-zinc-500 text-sm p-8 text-center">
-              <div>
-                <div className="font-medium mb-1">
-                  {t("state.amapKeyMissing")}
-                </div>
-                <div className="text-xs">
-                  <code>AMAP_JS_KEY=…</code> — {t("state.mapKeyHint")}
-                </div>
-              </div>
-            </div>
-          )
-        ) : mapsCfg.key ? (
-          <TripMap trip={bundle.trip} apiKey={mapsCfg.key} />
+        ) : ActiveMap && activeApiKey ? (
+          <ActiveMap trip={bundle.trip} apiKey={activeApiKey} />
         ) : (
           <div className="h-full flex items-center justify-center text-zinc-500 text-sm p-8 text-center">
             <div>
               <div className="font-medium mb-1">
-                {t("state.googleKeyMissing")}
+                {currentProvider === "amap"
+                  ? t("state.amapKeyMissing")
+                  : t("state.googleKeyMissing")}
               </div>
               <div className="text-xs">
-                <code>GOOGLE_MAPS_API_KEY=…</code> — {t("state.mapKeyHint")}
+                <code>
+                  {currentProvider === "amap"
+                    ? "AMAP_JS_KEY=…"
+                    : "GOOGLE_MAPS_API_KEY=…"}
+                </code>{" "}
+                — {t("state.mapKeyHint")}
               </div>
             </div>
           </div>
