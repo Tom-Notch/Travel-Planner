@@ -435,18 +435,32 @@ async function renderMaps(browser, spec, apiKey) {
       const page = await browser.newPage({
         viewport: { width: 1400, height: 900, deviceScaleFactor: 1 },
       });
-      await page.goto(`${origin}/map/${encodeURIComponent(mapSpec.id)}`, {
-        waitUntil: "domcontentloaded",
-        timeout: 30000,
-      });
-      // Wait for the map to be fully rendered. Amap uses `complete` event.
-      await page.waitForFunction(
-        `window.__tpMapReady === true`,
-        null,
-        { timeout: 45000 },
-      );
-      await page.locator("#map").screenshot({ path: mapSpec.output_path });
-      await page.close();
+      // A single flaky/slow map (e.g. free AMAP key) must not abort the whole
+      // PDF. Skip that map's screenshot and continue; the itinerary content
+      // still renders in the final PDF.
+      try {
+        await page.goto(`${origin}/map/${encodeURIComponent(mapSpec.id)}`, {
+          waitUntil: "domcontentloaded",
+          timeout: 30000,
+        });
+        // Wait for the map to be fully rendered. Amap uses `complete` event.
+        // Timeout is env-tunable so a machine where the map JS can't load
+        // headlessly (e.g. domain-locked key) can fail fast and still emit the
+        // itinerary PDF instead of hanging 45s per map.
+        const mapTimeout = Number(process.env.MAP_READY_TIMEOUT_MS) || 45000;
+        await page.waitForFunction(
+          `window.__tpMapReady === true`,
+          null,
+          { timeout: mapTimeout },
+        );
+        await page.locator("#map").screenshot({ path: mapSpec.output_path });
+      } catch (err) {
+        console.warn(
+          `[render-pdf] skipping map "${mapSpec.id}": ${err?.message || err}`,
+        );
+      } finally {
+        await page.close();
+      }
     }
   });
 }
@@ -487,8 +501,11 @@ const apiKey = provider === "amap"
   ? (process.env.AMAP_JS_KEY || "")
   : (process.env.GOOGLE_MAPS_API_KEY || "");
 
+// Let Playwright resolve its own bundled Chromium (cross-platform).
+// An explicit executablePath here would hardcode one machine's browser path.
 const browser = await chromium.launch({
   headless: true,
+  executablePath: process.env.PLAYWRIGHT_CHROMIUM_PATH || undefined,
 });
 
 try {
