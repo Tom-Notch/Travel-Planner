@@ -6,6 +6,12 @@ from datetime import date
 from pathlib import Path
 
 from travel_planner.exporters.pdf import (
+    _STATIC_MAX_MARKERS,
+    _STATIC_MAX_PATHS,
+    MapMarkerSpec,
+    MapPathSpec,
+    MapScreenshotSpec,
+    _amap_static_url,
     _build_html_context,
     _build_map_specs,
     _google_maps_url,
@@ -83,6 +89,71 @@ def test_html_context_links_maps_and_poi_images() -> None:
     assert context["days"][0]["entries"][1]["duration"] == "15 min"
     assert context["paper_size"] == "A4"
     assert context["days"][0]["poi_images"][0]["image"] == "assets/poi/poi.jpg"
+
+
+def _many_markers(count: int) -> list[MapMarkerSpec]:
+    return [
+        MapMarkerSpec(
+            lat=25.0 + i * 0.01,
+            lng=100.0 + i * 0.01,
+            label=str(i),
+            color="#2563eb",
+            title=f"stop {i}",
+        )
+        for i in range(count)
+    ]
+
+
+def _many_paths(count: int) -> list[MapPathSpec]:
+    return [
+        MapPathSpec(
+            color="#dc2626",
+            points=[{"lat": 25.0 + i, "lng": 100.0 + i}, {"lat": 26.0 + i, "lng": 101.0 + i}],
+        )
+        for i in range(count)
+    ]
+
+
+def test_amap_static_url_caps_markers_and_coalesces_paths() -> None:
+    # Amap's static-map endpoint rejects requests with too many elements, so an
+    # overview with many stops/legs must be thinned and merged into one request.
+    spec = MapScreenshotSpec(
+        id="overview",
+        title="Overview",
+        output_path="overview.png",
+        markers=_many_markers(40),
+        paths=_many_paths(9),
+    )
+
+    url = _amap_static_url(spec, key="TESTKEY")
+    assert url is not None
+    # Markers are thinned to the safe cap (one block per marker, joined by "|").
+    assert url.count("mid,") <= _STATIC_MAX_MARKERS
+    # Nine legs collapse into a single continuous route line (no "|" in paths).
+    assert "key=TESTKEY" in url
+    paths_segment = url.split("paths=", 1)[1]
+    assert paths_segment.count("|") == 0
+
+
+def test_amap_static_url_keeps_separate_paths_under_cap() -> None:
+    spec = MapScreenshotSpec(
+        id="day",
+        title="Day",
+        output_path="day.png",
+        markers=_many_markers(3),
+        paths=_many_paths(_STATIC_MAX_PATHS),
+    )
+
+    url = _amap_static_url(spec, key="TESTKEY")
+    assert url is not None
+    # At or below the cap, each leg keeps its own colour block.
+    paths_segment = url.split("paths=", 1)[1]
+    assert paths_segment.count("|") == _STATIC_MAX_PATHS - 1
+
+
+def test_amap_static_url_empty_when_no_geometry() -> None:
+    spec = MapScreenshotSpec(id="empty", title="", output_path="e.png", markers=[], paths=[])
+    assert _amap_static_url(spec, key="TESTKEY") is None
 
 
 def test_public_place_links_do_not_require_api_key() -> None:

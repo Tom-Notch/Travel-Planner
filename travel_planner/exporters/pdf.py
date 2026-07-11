@@ -22,6 +22,7 @@ import httpx
 from jinja2 import Environment
 
 from travel_planner.config import CACHE_DIR, OUTPUT_DIR, Settings
+from travel_planner.enrichers.amap_directions import wgs84_to_gcj02
 from travel_planner.models import Day, Item, ItemType, Place, Reservation, Trip
 from travel_planner.storage import load_trip
 from travel_planner.street_view import (
@@ -46,6 +47,163 @@ DAY_COLORS = [
 ]
 
 DEFAULT_PAPER_SIZE = "A4"
+
+# Amap static-map (Web service) rendering. Unlike the JS map that a headless
+# browser must load, the static-map endpoint returns a ready PNG over plain
+# HTTP with no domain whitelist, so it works reliably during export.
+_AMAP_STATICMAP_URL = "https://restapi.amap.com/v3/staticmap"
+_STATIC_MAP_SIZE = "1000*640"  # max side is 1024; scale=2 doubles the pixels
+_STATIC_MAP_SCALE = 2
+# Single-character marker labels the Amap static-map API accepts (0-9, A-Z).
+_STATIC_MARKER_LABELS = "123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+# Keep the whole request inside a safe GET URL length by budgeting polyline
+# vertices across every path drawn on one map.
+_STATIC_PATH_POINT_BUDGET = 320
+_STATIC_PATH_MAX_POINTS = 60
+# The Amap static-map endpoint rejects requests with too many elements
+# (infocode 20003). Empirically it tolerates ~4 path blocks and ~10 markers,
+# so cap both. Maps that exceed the path cap (e.g. the whole-trip overview)
+# merge their legs into a single continuous route line.
+_STATIC_MAX_PATHS = 4
+_STATIC_MAX_MARKERS = 10
+
+
+def _amap_color(hex_color: str) -> str:
+    """Convert ``#2563eb`` to the ``0x2563eb`` form Amap expects."""
+    return "0x" + hex_color.lstrip("#")
+
+
+def _thin(seq: list[Any], max_len: int) -> list[Any]:
+    """Evenly sample ``seq`` down to ``max_len`` elements, keeping both ends."""
+    if max_len < 1 or len(seq) <= max_len:
+        return list(seq)
+    if max_len == 1:
+        return [seq[0]]
+    step = (len(seq) - 1) / (max_len - 1)
+    picked = sorted({round(i * step) for i in range(max_len)})
+    return [seq[i] for i in picked]
+
+
+def _amap_path_lnglat(path: MapPathSpec, max_points: int) -> list[tuple[float, float]]:
+    """Return GCJ-02 ``(lng, lat)`` vertices for a path, thinned for URL length."""
+    import polyline as _polyline_lib
+
+    raw: list[tuple[float, float]] = []  # WGS-84 (lat, lng)
+    if path.encoded_polyline:
+        try:
+            raw = list(_polyline_lib.decode(path.encoded_polyline))
+        except (ValueError, IndexError):
+            raw = []
+    elif path.points:
+        raw = [(p["lat"], p["lng"]) for p in path.points]
+    if len(raw) < 2:
+        return []
+    gcj = [wgs84_to_gcj02(lat, lng) for lat, lng in raw]
+    lnglat = [(lng, lat) for lat, lng in gcj]
+    return _thin(lnglat, max_points)
+
+
+def _amap_path_params(paths: list[MapPathSpec]) -> list[str]:
+    """Render path specs into Amap ``paths=`` blocks, coalescing when too many."""
+    drawable = [p for p in paths if (p.encoded_polyline or p.points)]
+    if not drawable:
+        return []
+
+    # Too many legs for one request: merge them into a single continuous route
+    # line (day order is preserved), which is exactly what an overview wants.
+    if len(drawable) > _STATIC_MAX_PATHS:
+        merged: list[tuple[float, float]] = []
+        for p in drawable:
+            merged.extend(_amap_path_lnglat(p, _STATIC_PATH_MAX_POINTS))
+        merged = _thin(merged, _STATIC_PATH_POINT_BUDGET)
+        if len(merged) < 2:
+            return []
+        coords = ";".join(f"{lng:.6f},{lat:.6f}" for lng, lat in merged)
+        return [f"5,{_amap_color(drawable[0].color)},1,,:{coords}"]
+
+    per_path = max(2, min(_STATIC_PATH_MAX_POINTS, _STATIC_PATH_POINT_BUDGET // len(drawable)))
+    params: list[str] = []
+    for p in drawable:
+        pts = _amap_path_lnglat(p, per_path)
+        if len(pts) < 2:
+            continue
+        coords = ";".join(f"{lng:.6f},{lat:.6f}" for lng, lat in pts)
+        weight = max(2, min(15, p.weight or 5))
+        params.append(f"{weight},{_amap_color(p.color)},1,,:{coords}")
+    return params
+
+
+def _amap_static_url(spec: MapScreenshotSpec, key: str) -> str | None:
+    """Build an Amap static-map URL for one map spec, or None if it is empty."""
+    from urllib.parse import quote
+
+    path_params = _amap_path_params(spec.paths)
+
+    markers = _thin(list(spec.markers), _STATIC_MAX_MARKERS)
+    marker_params: list[str] = []
+    for index, m in enumerate(markers):
+        lat, lng = wgs84_to_gcj02(m.lat, m.lng)
+        label = _STATIC_MARKER_LABELS[index] if index < len(_STATIC_MARKER_LABELS) else ""
+        marker_params.append(f"mid,{_amap_color(m.color)},{label}:{lng:.6f},{lat:.6f}")
+
+    if not path_params and not marker_params:
+        return None
+
+    query = [
+        f"key={key}",
+        f"size={_STATIC_MAP_SIZE}",
+        f"scale={_STATIC_MAP_SCALE}",
+    ]
+    if marker_params:
+        query.append("markers=" + quote("|".join(marker_params), safe=":;,|"))
+    if path_params:
+        query.append("paths=" + quote("|".join(path_params), safe=":;,|"))
+    return _AMAP_STATICMAP_URL + "?" + "&".join(query)
+
+
+# The Amap service key has a modest QPS ceiling; pace requests and retry the
+# throttled ones so a multi-day trip renders every map instead of dropping the
+# ones that happened to land in the same second.
+_STATIC_MAP_REQUEST_DELAY = 0.35
+_STATIC_MAP_MAX_ATTEMPTS = 4
+
+
+def _render_amap_static_maps(specs: list[MapScreenshotSpec], key: str) -> set[str]:
+    """Download an Amap static-map PNG for each spec. Returns the ids that rendered.
+
+    A single failed map is skipped (logged) so the itinerary PDF still emits,
+    mirroring the fault-tolerant behaviour of the JS renderer.
+    """
+    import time
+
+    rendered: set[str] = set()
+    with httpx.Client(timeout=30.0, follow_redirects=True) as client:
+        for spec in specs:
+            url = _amap_static_url(spec, key)
+            if url is None:
+                continue
+            last_error = ""
+            for attempt in range(_STATIC_MAP_MAX_ATTEMPTS):
+                if attempt:
+                    time.sleep(_STATIC_MAP_REQUEST_DELAY * (attempt + 1))
+                try:
+                    resp = client.get(url)
+                except httpx.HTTPError as exc:  # pragma: no cover - network dependent
+                    last_error = str(exc)
+                    continue
+                content_type = resp.headers.get("content-type", "")
+                if resp.status_code == 200 and content_type.startswith("image"):
+                    Path(spec.output_path).write_bytes(resp.content)
+                    rendered.add(spec.id)
+                    break
+                # Non-image response is usually a transient throttle (CUQPS) or
+                # engine hiccup (20003); worth another attempt before giving up.
+                body = resp.text[:120]
+                last_error = f"HTTP {resp.status_code} {content_type or 'no content-type'}: {body}"
+            else:
+                print(f"[pdf] skipping static map {spec.id!r}: {last_error}")
+            time.sleep(_STATIC_MAP_REQUEST_DELAY)
+    return rendered
 
 
 @dataclass(frozen=True)
@@ -145,10 +303,25 @@ def export_pdf(
     pdf_path.parent.mkdir(parents=True, exist_ok=True)
 
     map_specs = _build_map_specs(trip, maps_dir)
+
+    # Prefer server-side Amap static maps: they render over plain HTTP with no
+    # domain whitelist, so they don't break the way a headless browser loading
+    # the domain-locked Amap JS key does. Fall back to the JS/Playwright path
+    # (Google, or Amap without a service key).
+    use_static_amap = provider == "amap" and bool(settings.AMAP_SERVICE_KEY)
+    if use_static_amap:
+        rendered_map_ids = _render_amap_static_maps(map_specs, settings.AMAP_SERVICE_KEY)
+        js_map_specs: list[MapScreenshotSpec] = []
+        maps_enabled = bool(rendered_map_ids)
+    else:
+        rendered_map_ids = {spec.id for spec in map_specs} if map_screenshot_key else set()
+        js_map_specs = map_specs if map_screenshot_key else []
+        maps_enabled = bool(map_screenshot_key)
+
     map_lookup = {
         spec.id: _relative_asset(Path(spec.output_path), export_root)
         for spec in map_specs
-        if map_screenshot_key
+        if spec.id in rendered_map_ids
     }
     poi_images = (
         _fetch_poi_images(
@@ -166,7 +339,7 @@ def export_pdf(
         trip,
         map_lookup=map_lookup,
         poi_images=poi_images,
-        maps_enabled=bool(map_screenshot_key),
+        maps_enabled=maps_enabled,
         paper_size=paper_size,
         preview_resolver=preview_resolver,
         provider=provider,
@@ -174,7 +347,7 @@ def export_pdf(
     html_path.write_text(_render_html(context), encoding="utf-8")
 
     render_spec = {
-        "maps": [asdict(spec) for spec in map_specs] if map_screenshot_key else [],
+        "maps": [asdict(spec) for spec in js_map_specs],
         "htmlPath": str(html_path.resolve()),
         "pdfPath": str(pdf_path.resolve()),
         "paperSize": paper_size,
