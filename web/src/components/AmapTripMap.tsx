@@ -20,6 +20,7 @@ import {
   visibleMidpoint,
 } from "@/lib/trip-geometry";
 import type { Day, Place, Trip } from "@/lib/types";
+import { viewportKey } from "@/lib/viewport-key";
 import { amapLang, pickLocalized } from "@/lib/i18n/locale";
 import { useUIStore } from "@/stores/ui";
 import { AmapPreviewPanel } from "./AmapPreviewPanel";
@@ -666,9 +667,18 @@ export function AmapTripMap({ trip, apiKey }: Props) {
   ]);
 
   // --- Camera: focus the selection, else fit the whole itinerary ---------
+  // Keyed on the framed geometry (see viewport-key.ts) so a live plan refresh
+  // or a hover restyle with unchanged geometry keeps the user's camera.
+  const cameraKey: string = useMemo(
+    () => viewportKey(selectedFocus, markers, segments, false),
+    [selectedFocus, markers, segments],
+  );
+  const focusRef = useRef(selectedFocus);
+  focusRef.current = selectedFocus;
   useEffect(() => {
     const map = mapRef.current;
     if (!AMap || !map || !mapReady) return;
+    const selectedFocus = focusRef.current;
 
     if (selectedFocus?.kind === "point") {
       const g = wgs84ToGcj02(selectedFocus.point.lat, selectedFocus.point.lng);
@@ -695,7 +705,7 @@ export function AmapTripMap({ trip, apiKey }: Props) {
     if (fitTargetsRef.current.length) {
       map.setFitView(fitTargetsRef.current, false, [48, 48, 48, 48]);
     }
-  }, [AMap, mapReady, selectedFocus, selectedItemId, segments, markers]);
+  }, [AMap, mapReady, selectedItemId, cameraKey]);
 
   if (error) {
     return (

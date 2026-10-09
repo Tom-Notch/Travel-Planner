@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { DayList } from "./DayList";
 import { LanguageToggle } from "./LanguageToggle";
+import { LiveStatusBadge } from "./LiveStatusBadge";
 import { MapProviderToggle } from "./MapProviderToggle";
 import {
   availableRenderers,
@@ -12,12 +13,14 @@ import { MobileDayDock } from "./MobileDayDock";
 import { ThemeToggle } from "./ThemeToggle";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
+import { browserEnvironment, startLiveUpdates } from "@/lib/live-updates";
 import type { MapProvider, MapsKeyResponse } from "@/lib/types";
 import { useTripStore } from "@/stores/trip";
 import { useUIStore } from "@/stores/ui";
 
 export function MapApp() {
   const { bundle, loading, error, load } = useTripStore();
+  const snapshot = useTripStore((s) => s.snapshot);
   const { t, locale, loc } = useI18n();
   const [mapsCfg, setMapsCfg] = useState<MapsKeyResponse | null>(null);
   const [activeProvider, setActiveProvider] = useState<MapProvider | null>(
@@ -25,12 +28,44 @@ export function MapApp() {
   );
 
   useEffect(() => {
-    void load();
+    // Live updates start once the initial load settled (success or failure),
+    // so the first stream event never races the initial fetch. They also
+    // recover the page by themselves once an unreachable backend comes back.
+    let cancelled = false;
+    let stopLive: (() => void) | null = null;
+    void load().then(() => {
+      if (cancelled) return;
+      stopLive = startLiveUpdates(
+        browserEnvironment({
+          fetchRevision: api.tripRevision,
+          appliedRevision: () => useTripStore.getState().revision,
+          apply: (target) => useTripStore.getState().refresh(target),
+          onStatus: (status) => useTripStore.getState().setLiveStatus(status),
+        }),
+      );
+    });
     api
       .mapsKey()
       .then(setMapsCfg)
       .catch(() => setMapsCfg({ provider: "google", key: "" }));
+    return () => {
+      cancelled = true;
+      stopLive?.();
+    };
   }, [load]);
+
+  // A different active snapshot can change the recommended map provider.
+  const shownSnapshot = useRef<string | null>(null);
+  useEffect(() => {
+    if (snapshot === null) return;
+    const previous = shownSnapshot.current;
+    shownSnapshot.current = snapshot;
+    if (previous === null || previous === snapshot) return;
+    api
+      .mapsKey()
+      .then(setMapsCfg)
+      .catch(() => undefined);
+  }, [snapshot]);
 
   // Keep the document language in sync for a11y / SEO.
   useEffect(() => {
@@ -142,7 +177,8 @@ export function MapApp() {
               />
             )}
           </div>
-          <div className="justify-self-end">
+          <div className="flex items-center gap-2 justify-self-end">
+            <LiveStatusBadge />
             <ThemeToggle />
           </div>
         </div>

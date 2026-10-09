@@ -7,6 +7,7 @@ import type {
   LocationPreview,
   MapProvider,
   MapsKeyResponse,
+  PlanRevision,
   SnapshotsResponse,
   TripBundle,
 } from "./types";
@@ -33,6 +34,8 @@ async function postJSON<T>(url: string, body: unknown = {}): Promise<T> {
 
 export const api = {
   trip: () => getJSON<TripBundle>("/api/trip"),
+  /** Cheap content revision of the active plan; changes whenever its data does. */
+  tripRevision: () => getJSON<PlanRevision>("/api/trip/revision"),
   snapshots: () => getJSON<SnapshotsResponse>("/api/snapshots"),
   loadSnapshot: (name: string) =>
     postJSON<{ active: string }>(

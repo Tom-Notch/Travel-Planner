@@ -25,6 +25,14 @@ const zh = {
   "state.mapKeyHint":
     "把 key 填进 .env 后重启服务即可启用；没有地图也能查看行程列表。",
 
+  // Live plan updates
+  "live.live": "实时同步",
+  "live.connecting": "连接中…",
+  "live.polling": "定时同步",
+  "live.offline": "已断开，重试中",
+  "live.updated": "已更新 {time}",
+  "live.tooltip": "后端行程一改动就会自动刷新到这里，不用手动刷新页面。",
+
   // Controls
   "control.language": "语言",
   "control.mapProvider": "地图",
@@ -120,6 +128,14 @@ const en: Record<MessageKey, string> & {
   "state.amapKeyMissing": "Amap (高德) key not set.",
   "state.mapKeyHint":
     "Add the key to .env and restart the server to enable it; the day-list view still works without a map.",
+
+  "live.live": "Live",
+  "live.connecting": "Connecting…",
+  "live.polling": "Syncing",
+  "live.offline": "Offline, retrying",
+  "live.updated": "Updated {time}",
+  "live.tooltip":
+    "Backend plan changes appear here automatically; no need to reload the page.",
 
   "control.language": "Language",
   "control.mapProvider": "Map",
