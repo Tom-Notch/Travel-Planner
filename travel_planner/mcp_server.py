@@ -17,6 +17,8 @@ from mcp.server.mcpserver.exceptions import MCPServerError, ResourceError, ToolE
 from mcp.types import ToolAnnotations
 
 from travel_planner.mcp_workflow import (
+    DEFAULT_WALK_MAX_METERS,
+    AnchorResult,
     DraftStore,
     DraftTrip,
     PlanList,
@@ -25,7 +27,7 @@ from travel_planner.mcp_workflow import (
     ValidationReport,
     WorkflowError,
 )
-from travel_planner.models import TripMetadata
+from travel_planner.models import TransitMode, TripMetadata
 from travel_planner.pipeline import (
     PIPELINE_WORKFLOW,
     ActivationResult,
@@ -135,6 +137,33 @@ def build_server(
         """
         with _expected_errors(ToolError):
             return store.replace(plan_id, expected_revision, draft)
+
+    @server.tool(annotations=write)
+    def plan_anchor_lodging(
+        plan_id: str,
+        expected_revision: str,
+        mode: TransitMode = TransitMode.UBER,
+        walk_max_meters: int = DEFAULT_WALK_MAX_METERS,
+    ) -> AnchorResult:
+        """Make every day start at last night's lodging and end at tonight's.
+
+        Lodging per night comes from the plan's bases (nights + place_ref). Inserts
+        a leg from the lodging to each day's first place when the day starts
+        elsewhere, and a leg back when it ends elsewhere; legs within
+        walk_max_meters walk, longer ones use mode. Inserted legs have no route
+        yet: call routes_refresh next. Offline; revision-checked.
+
+        Args:
+            plan_id (str): Explicit plan identifier.
+            expected_revision (str): Revision returned by the last plan_get/write.
+            mode (TransitMode): Mode for legs beyond walking distance.
+            walk_max_meters (int): Straight-line walking threshold in meters.
+
+        Returns:
+            AnchorResult: The updated plan view and the inserted leg ids.
+        """
+        with _expected_errors(ToolError):
+            return store.anchor_lodging(plan_id, expected_revision, mode, walk_max_meters)
 
     @server.tool(annotations=read)
     def plan_validate(plan_id: str) -> ValidationReport:

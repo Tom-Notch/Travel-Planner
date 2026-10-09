@@ -16,7 +16,7 @@ import re
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import date, time
+from datetime import date, time, timedelta
 from pathlib import Path
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -113,6 +113,18 @@ class PlanSummary(BaseModel):
 
 class PlanList(BaseModel):
     plans: list[PlanSummary]
+
+
+class AnchorResult(BaseModel):
+    """Outcome of anchoring every day to its lodging.
+
+    Attributes:
+        plan (PlanView): The plan after anchoring (unchanged when nothing was missing).
+        inserted (list[str]): Ids of the transit legs that were added.
+    """
+
+    plan: PlanView
+    inserted: list[str]
 
 
 class ProviderStatus(BaseModel):
@@ -223,6 +235,293 @@ def _check_explicit_bridges(
             movements = []
 
 
+# Straight-line distance up to which an inserted lodging leg defaults to walking.
+DEFAULT_WALK_MAX_METERS: int = 1200
+
+
+def _haversine_meters(a: Place, b: Place) -> float | None:
+    """Great-circle distance between two located places.
+
+    Args:
+        a (Place): First place.
+        b (Place): Second place.
+
+    Returns:
+        float | None: Distance in meters, or None when either place lacks coordinates.
+    """
+    if a.lat is None or a.lng is None or b.lat is None or b.lng is None:
+        return None
+    lat1: float = math.radians(a.lat)
+    lat2: float = math.radians(b.lat)
+    d_lat: float = lat2 - lat1
+    d_lng: float = math.radians(b.lng - a.lng)
+    h: float = math.sin(d_lat / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(d_lng / 2) ** 2
+    return 2 * 6_371_000.0 * math.asin(math.sqrt(h))
+
+
+def trip_nights(metadata: TripMetadata) -> list[date]:
+    """List the nights of a trip: every date from start up to, not including, end.
+
+    Args:
+        metadata (TripMetadata): Trip metadata with start and end dates.
+
+    Returns:
+        list[date]: Night dates; empty for single-day trips.
+    """
+    span: int = (metadata.end_date - metadata.start_date).days
+    return [metadata.start_date + timedelta(days=offset) for offset in range(max(span, 0))]
+
+
+def lodging_by_night(trip: Trip) -> tuple[dict[date, str], list[str], list[str]]:
+    """Map each night to the place where it is spent, from the trip's bases.
+
+    A base names its nights and, through ``place_ref``, the lodging place.
+
+    Args:
+        trip (Trip): Trip whose ``bases`` assign nights to lodging.
+
+    Returns:
+        tuple[dict[date, str], list[str], list[str]]: Night → lodging place id;
+        structural issues (a night claimed by two bases); readiness issues (a
+        base night without a lodging place).
+    """
+    lodging: dict[date, str] = {}
+    claimed: set[date] = set()
+    issues: list[str] = []
+    readiness: list[str] = []
+    base: Base
+    night: date
+    for base in trip.bases:
+        for night in base.nights:
+            if night in claimed:
+                issues.append(f"night {night}: assigned to more than one base")
+                continue
+            claimed.add(night)
+            if base.place_ref is None:
+                readiness.append(f"night {night}: base {base.name!r} has no lodging place_ref")
+                continue
+            lodging[night] = base.place_ref
+    return lodging, issues, readiness
+
+
+def day_endpoints(day: Day) -> tuple[str | None, str | None]:
+    """Return where a day begins and ends: its first and last located place.
+
+    Stops contribute their ``place_id``; transit and flight legs contribute
+    ``from_place_id`` when they come first and ``to_place_id`` when they come last.
+
+    Args:
+        day (Day): An itinerary day.
+
+    Returns:
+        tuple[str | None, str | None]: First and last place ids; None when the
+        day has no located item.
+    """
+    first: str | None = None
+    last: str | None = None
+    item: Item
+    for item in day.items:
+        start: str | None
+        end: str | None
+        if item.type in (ItemType.TRANSIT, ItemType.FLIGHT):
+            start, end = item.from_place_id, item.to_place_id
+        else:
+            start = end = item.place_id
+        if start is None and end is None:
+            continue
+        if first is None:
+            first = start if start is not None else end
+        last = end if end is not None else start
+    return first, last
+
+
+def lodging_anchor_issues(trip: Trip, lodging: dict[date, str]) -> list[str]:
+    """Report nights without lodging and days that do not start/end at lodging.
+
+    Every night needs a lodging place. Each day must begin where the previous
+    night was spent and end where the coming night is spent. The first day's
+    start (home/origin) and the last day's end (home/destination) are free.
+
+    Args:
+        trip (Trip): Trip to check.
+        lodging (dict[date, str]): Night → lodging place id (see :func:`lodging_by_night`).
+
+    Returns:
+        list[str]: Readiness issues, empty when every day is anchored.
+    """
+    readiness: list[str] = []
+    night: date
+    for night in trip_nights(trip.metadata):
+        if night not in lodging:
+            readiness.append(f"night {night}: no lodging (add a base with place_ref)")
+    day: Day
+    for day in sorted(trip.days, key=lambda value: value.date):
+        before: str | None = lodging.get(day.date - timedelta(days=1))
+        tonight: str | None = lodging.get(day.date)
+        first: str | None
+        last: str | None
+        first, last = day_endpoints(day)
+        if first is None:
+            if before is not None and tonight is not None and before != tonight:
+                readiness.append(
+                    f"day {day.date}: moves lodging from {before!r} to {tonight!r} without any leg"
+                )
+            continue
+        if before is not None and first != before:
+            readiness.append(
+                f"day {day.date}: starts at {first!r}, not last night's lodging {before!r}"
+            )
+        if tonight is not None and last != tonight:
+            readiness.append(f"day {day.date}: ends at {last!r}, not tonight's lodging {tonight!r}")
+    return readiness
+
+
+def _unique_item_id(base_id: str, taken: set[str]) -> str:
+    """Return ``base_id`` or the first free ``base_id-N`` variant.
+
+    Args:
+        base_id (str): Preferred identifier.
+        taken (set[str]): Identifiers already in use; the result is added to it.
+
+    Returns:
+        str: An identifier not previously in ``taken``.
+    """
+    candidate: str = base_id
+    suffix: int = 2
+    while candidate in taken:
+        candidate = f"{base_id}-{suffix}"
+        suffix += 1
+    taken.add(candidate)
+    return candidate
+
+
+def _lodging_leg(
+    item_id: str,
+    origin: str,
+    destination: str,
+    places: dict[str, Place],
+    mode: TransitMode,
+    walk_max_meters: int,
+    *,
+    departing: bool,
+) -> DraftItem:
+    """Build a transit leg leaving from, or returning to, the night's lodging.
+
+    Args:
+        item_id (str): Identifier for the new item.
+        origin (str): Place the leg starts at.
+        destination (str): Place the leg ends at.
+        places (dict[str, Place]): Trip places, for names and coordinates.
+        mode (TransitMode): Mode used beyond walking distance.
+        walk_max_meters (int): Straight-line distance up to which the leg walks.
+        departing (bool): True for "leave lodging", False for "back to lodging".
+
+    Returns:
+        DraftItem: A transit item without route geometry (routes_refresh adds it).
+    """
+    lodging: Place = places[origin] if departing else places[destination]
+    name: str = lodging.name
+    name_en: str = lodging.name_en or lodging.name
+    distance: float | None = _haversine_meters(places[origin], places[destination])
+    chosen: TransitMode = (
+        TransitMode.WALKING if distance is not None and distance <= walk_max_meters else mode
+    )
+    return DraftItem(
+        id=item_id,
+        type=ItemType.TRANSIT,
+        mode=chosen,
+        title=f"从{name}出发" if departing else f"回到{name}",
+        title_en=f"Leave {name_en}" if departing else f"Back to {name_en}",
+        place_id=destination,
+        from_place_id=origin,
+        to_place_id=destination,
+    )
+
+
+def anchor_days_to_lodging(
+    draft: DraftTrip,
+    mode: TransitMode = TransitMode.UBER,
+    walk_max_meters: int = DEFAULT_WALK_MAX_METERS,
+) -> tuple[DraftTrip, list[str]]:
+    """Insert the legs that make every day start and end at its lodging.
+
+    For a day that begins somewhere other than last night's lodging, a leg from
+    that lodging to the day's first place is prepended; for a day that ends away
+    from tonight's lodging, a leg back is appended. Legs within
+    ``walk_max_meters`` (straight line) walk; longer ones use ``mode``. Inserted
+    legs carry no geometry; call ``routes_refresh`` afterwards.
+
+    Args:
+        draft (DraftTrip): Draft to anchor; not mutated.
+        mode (TransitMode, optional): Mode for legs beyond walking distance.
+            Defaults to ``TransitMode.UBER``.
+        walk_max_meters (int, optional): Walking threshold in meters. Defaults to
+            :data:`DEFAULT_WALK_MAX_METERS`.
+
+    Returns:
+        tuple[DraftTrip, list[str]]: The anchored copy and the ids of inserted items.
+    """
+    anchored: DraftTrip = draft.model_copy(deep=True)
+    lodging: dict[date, str]
+    lodging, _, _ = lodging_by_night(anchored)
+    taken: set[str] = {item.id for day in anchored.days for item in day.items}
+    inserted: list[str] = []
+    day: DraftDay
+    for day in sorted(anchored.days, key=lambda value: value.date):
+        before: str | None = lodging.get(day.date - timedelta(days=1))
+        tonight: str | None = lodging.get(day.date)
+        first: str | None
+        last: str | None
+        first, last = day_endpoints(day)
+        stamp: str = day.date.strftime("%Y%m%d")
+        if first is None:
+            if before is not None and tonight is not None and before != tonight:
+                leg_id: str = _unique_item_id(f"lodging-move-{stamp}", taken)
+                day.items.append(
+                    _lodging_leg(
+                        leg_id,
+                        before,
+                        tonight,
+                        anchored.places,
+                        mode,
+                        walk_max_meters,
+                        departing=True,
+                    )
+                )
+                inserted.append(leg_id)
+            continue
+        if before is not None and first != before:
+            leg_id = _unique_item_id(f"lodging-depart-{stamp}", taken)
+            day.items.insert(
+                0,
+                _lodging_leg(
+                    leg_id,
+                    before,
+                    first,
+                    anchored.places,
+                    mode,
+                    walk_max_meters,
+                    departing=True,
+                ),
+            )
+            inserted.append(leg_id)
+        if tonight is not None and last != tonight:
+            leg_id = _unique_item_id(f"lodging-return-{stamp}", taken)
+            day.items.append(
+                _lodging_leg(
+                    leg_id,
+                    last,
+                    tonight,
+                    anchored.places,
+                    mode,
+                    walk_max_meters,
+                    departing=False,
+                )
+            )
+            inserted.append(leg_id)
+    return anchored, inserted
+
+
 def validate_draft(draft: DraftTrip) -> ValidationReport:
     """Check semantic invariants and readiness without enriching or mutating."""
     issues: list[str] = []
@@ -330,6 +629,13 @@ def validate_draft(draft: DraftTrip) -> ValidationReport:
         for night in base.nights:
             if not metadata.start_date <= night < metadata.end_date:
                 issues.append(f"base {base.name}: night {night} outside trip night range")
+    lodging: dict[date, str]
+    lodging_issues: list[str]
+    lodging_readiness: list[str]
+    lodging, lodging_issues, lodging_readiness = lodging_by_night(draft)
+    issues.extend(lodging_issues)
+    readiness.extend(lodging_readiness)
+    readiness.extend(lodging_anchor_issues(draft, lodging))
     if not draft.days:
         readiness.append("itinerary has no days yet")
     days_payload: list[tuple[str, list[dict[str, Any]]]] = [
@@ -620,6 +926,43 @@ class DraftStore:
                 draft if trusted_routes else carry_server_routes(current.draft, draft)
             )
             return self._write(plan_id, published)
+
+    def anchor_lodging(
+        self,
+        plan_id: str,
+        expected_revision: str,
+        mode: TransitMode = TransitMode.UBER,
+        walk_max_meters: int = DEFAULT_WALK_MAX_METERS,
+    ) -> AnchorResult:
+        """Insert the legs that make each day start and end at its lodging.
+
+        Args:
+            plan_id (str): Explicit plan identifier.
+            expected_revision (str): Revision the caller last observed.
+            mode (TransitMode, optional): Mode for legs beyond walking distance.
+                Defaults to ``TransitMode.UBER``.
+            walk_max_meters (int, optional): Straight-line distance up to which a
+                leg walks. Defaults to :data:`DEFAULT_WALK_MAX_METERS`.
+
+        Returns:
+            AnchorResult: The (possibly unchanged) plan and the inserted leg ids.
+
+        Raises:
+            WorkflowError: On revision conflicts, invalid distances or drafts.
+        """
+        if not 0 <= walk_max_meters <= 10_000:
+            raise WorkflowError("invalid_policy: walk_max_meters must be between 0 and 10000")
+        current: PlanView = self.get(plan_id)
+        if current.revision != expected_revision:
+            raise WorkflowError("revision_conflict: reread and reconcile before anchoring")
+        anchored: DraftTrip
+        inserted: list[str]
+        anchored, inserted = anchor_days_to_lodging(current.draft, mode, walk_max_meters)
+        if not inserted:
+            return AnchorResult(plan=current, inserted=[])
+        return AnchorResult(
+            plan=self.replace(plan_id, expected_revision, anchored), inserted=inserted
+        )
 
     def provider_status(self) -> ProviderStatus:
         env_file: Path = self._contained(self.workspace / ".env")

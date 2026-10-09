@@ -46,6 +46,8 @@ def draft_payload(plan_id: str = "offline-trip") -> dict[str, Any]:
             "museum": {"id": "museum", "name": "Museum", "lat": 40.44, "lng": -79.95},
             "park": {"id": "park", "name": "Park", "lat": 40.45, "lng": -79.96},
         },
+        # The one trip night is spent at the park lodge, where the day ends.
+        "bases": [{"name": "Park lodge", "nights": ["2026-10-10"], "place_ref": "park"}],
         "days": [
             {
                 "date": "2026-10-10",
@@ -254,6 +256,7 @@ def test_replace_carries_server_routes_and_drops_them_for_changed_legs(tmp_path:
     seeded: dict[str, Any] = draft_payload()
     seeded["days"][0]["items"][1]["polyline"] = routed
     seeded["days"][0]["items"].append({"id": "third", "title": "Museum", "place_id": "museum"})
+    seeded["bases"][0]["place_ref"] = "museum"  # the day now ends at the museum
     snapshot: Path = tmp_path / "plans" / "snapshots" / "offline-trip"
     write_trip(DraftTrip.model_validate(seeded), snapshot)
     cache: dict[str, dict[str, str]] = {
@@ -362,6 +365,7 @@ async def test_real_stdio_sdk_offline_planning_trajectory(tmp_path: Path) -> Non
             "routes_refresh",
             "plan_build",
             "plan_activate",
+            "plan_anchor_lodging",
         }
         assert tools["plan_get"].annotations.read_only_hint
         assert not tools["plan_replace_draft"].annotations.open_world_hint

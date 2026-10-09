@@ -49,6 +49,15 @@ Notability copies and annotations are not included in this repository.
 - Provider availability describes capability or credential presence, never
   credential values. The host cannot create authorization by supplying a
   Boolean in an ordinary tool call.
+- Every day is anchored to lodging. Each night needs a base (`nights` +
+  `place_ref`); each day must start where the previous night was spent and end
+  where the coming night is spent (the trip's own first start and last end are
+  free). Validation reports unanchored days and nights without lodging as
+  readiness issues, so such a plan cannot be built or activated.
+  `plan_anchor_lodging` inserts the missing departure/return legs (walking within
+  ~1.2 km straight-line, otherwise the chosen mode); routes come from the next
+  `routes_refresh`. Meals or stops must not be pinned to the lodging place to
+  fake an anchor.
 - Activation is the only operation that changes what the local UI shows.
   `plan_activate` builds (or reuses) the revision artifact offline, copies its
   snapshot into `plans/snapshots/<snapshot_name>` with a rename swap, marks the
@@ -78,6 +87,7 @@ explicit; the MCP client's working directory does not select a plan.
 | `place_resolve`                                             | Explicit bounded provider lookup; returns an unconfirmed candidate, not a uniquely verified destination |
 | `routes_refresh`                                            | Explicit revision-checked missing/stale route refresh; unsupported modes and failures remain unresolved |
 | `plan_build`                                                | Validated, revision-specific local snapshot/output artifact; original snapshots are untouched           |
+| `plan_anchor_lodging`                                       | Offline, revision-checked: insert legs so each day starts and ends at that night's lodging              |
 | `plan_activate`                                             | Offline: show a render-ready revision in the local UI; never replaces a hand-maintained snapshot        |
 
 Network tools require operator startup `--allow-network`; provider calls are

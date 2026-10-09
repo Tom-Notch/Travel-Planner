@@ -69,6 +69,10 @@ PIPELINE_WORKFLOW: str = """Travel planning workflow
    Route geometry is server-owned: plan_replace_draft ignores route_cache and item
    polyline/waypoints/distance_meters/duration_seconds, keeping the current revision's
    values while a leg's type, mode and endpoints are unchanged (a changed leg loses them).
+   Lodging: every night needs a base with nights + place_ref, and every day must
+   start at last night's lodging and end at tonight's (plan_validate reports
+   both). plan_anchor_lodging inserts the missing departure/return legs; do not
+   pin meals or stops to the lodging place to fake an anchor.
 6. Explicitly call routes_refresh with the current expected_revision to request
    only missing/stale routes. Per-operation provider calls are bounded by server
    policy. Unsupported modes, absent credentials, failures and limits remain

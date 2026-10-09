@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { ItineraryItem } from "./ItineraryItem";
 import { useI18n } from "@/lib/i18n";
+import { lodgingForNight } from "@/lib/lodging";
 import type { Trip } from "@/lib/types";
 import { cn, colorForDay, formatDate } from "@/lib/utils";
 import { useUIStore } from "@/stores/ui";
@@ -24,7 +25,7 @@ interface Props {
  */
 export function MobileDayDock({ trip, className }: Props) {
   const { expandedDayDate, setExpandedDay } = useUIStore();
-  const { loc, tCount } = useI18n();
+  const { loc, t, tCount } = useI18n();
   const stripRef = useRef<HTMLDivElement>(null);
   const chipRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
@@ -89,6 +90,15 @@ export function MobileDayDock({ trip, className }: Props) {
                     {loc(expandedDay.title, expandedDay.title_en) ||
                       formatDate(expandedDay.date).monthDay}
                   </div>
+                  {(() => {
+                    const tonight = lodgingForNight(trip, expandedDay.date);
+                    return tonight ? (
+                      <div className="truncate text-[11px] text-zinc-600 dark:text-zinc-400">
+                        🛏 {t("lodging.tonight")}：
+                        {loc(tonight.name, tonight.name_en)}
+                      </div>
+                    ) : null;
+                  })()}
                 </div>
               </div>
               <div className="flex items-center gap-1 shrink-0">
