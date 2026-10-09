@@ -1,21 +1,35 @@
-"""FastAPI sidecar — serves the Trip JSON to the Astro frontend.
+"""FastAPI sidecar — serves the Trip JSON and the built UI.
 
 Boundary contract::
 
-    GET  /api/trip                       → full Trip aggregate
+    GET  /api/trip                       → full Trip aggregate + its content revision
+    GET  /api/trip/revision              → {"revision", "snapshot"} of the active plan
+                                            (stat + hash only; never backfills)
+    GET  /api/events                     → Server-Sent Events: ``event: revision`` on
+                                            connect and whenever the plan content changes
     GET  /api/days                       → list of day dates with summary
     GET  /api/days/{date}                → single day + computed legs + gaps
     GET  /api/places/{id}                → cached Place metadata
+    GET  /api/places/{id}/preview        → location preview (Street View / panorama)
     GET  /api/budget                     → rolled-up budget snapshot
     GET  /api/snapshots                  → list of snapshots + which is active
     POST /api/snapshots/load/{name}      → switch active snapshot
     GET  /api/health
-    GET  /api/maps-key                   → frontend pulls Google Maps JS key from here
-                                            (loopback-only; settings.local.json never leaves disk)
+    GET  /api/maps-key                   → browser map SDK keys + provider recommendation
 
-WebSocket /ws broadcasts a `{event: "trip_changed"}` whenever the file
-watcher detects edits under the active snapshot in plans/snapshots/. (v1: file
-watcher TODO; right now the frontend can refetch on demand.)
+Live updates: every open ``/api/events`` stream polls a stat signature of the
+active snapshot directory (``plans/current.yaml`` → ``plans/snapshots/<name>/``,
+or the legacy ``plans/active/``) every 0.5 s. A change that has stayed quiet for
+0.4 s is content-hashed and, when the revision differs from the last one sent,
+announced as ``event: revision``; the UI then refetches ``/api/trip`` in the
+background. There is no WebSocket endpoint.
+
+Access: the app trusts its network boundary. ``serve`` binds loopback with no
+authentication by default. When ``TRAVEL_PLANNER_ALLOWED_TAILSCALE_LOGINS`` (or
+``serve --allowed-tailscale-login``) is set, every request — API, static UI and
+event stream — must carry an allowlisted ``Tailscale-User-Login`` header (see
+:mod:`travel_planner.identity_gate`), for publishing a loopback instance through
+``tailscale serve``.
 """
 
 from __future__ import annotations
@@ -23,11 +37,11 @@ from __future__ import annotations
 import sys
 from datetime import date as date_t
 from pathlib import Path
-from typing import Literal
+from typing import Final, Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from travel_planner.config import (
@@ -37,6 +51,15 @@ from travel_planner.config import (
     Settings,
     active_snapshot_dir,
     detect_map_provider,
+)
+from travel_planner.identity_gate import TailscaleIdentityGate
+from travel_planner.live_updates import (
+    SSE_HEADERS,
+    ActivePlan,
+    LiveUpdateSettings,
+    PlanRevision,
+    PlanRevisionTracker,
+    revision_event_stream,
 )
 from travel_planner.models import ItemType, Trip
 from travel_planner.storage import (
@@ -58,6 +81,14 @@ from travel_planner.time_engine import (
 # after switching to SFO). Driving / walking should be much tighter.
 _WAYPOINT_TOLERANCE_FLIGHT_DEG = 1.0
 _WAYPOINT_TOLERANCE_OTHER_DEG = 0.05
+
+_FRONTEND_DIST: Final[Path] = Path("web") / "dist"
+_CORS_ORIGINS: Final[list[str]] = [
+    "http://localhost:4321",
+    "http://127.0.0.1:4321",
+    "http://localhost:8787",
+    "http://127.0.0.1:8787",
+]
 
 
 def _strip_stale_waypoints(trip: Trip) -> None:
@@ -109,27 +140,15 @@ def _strip_stale_waypoints(trip: Trip) -> None:
                 item.waypoints = []
 
 
-app = FastAPI(
-    title="Travel Planner",
-    description="Local trip-planner backend. Loopback-only. No auth.",
-    version="0.1.0",
-)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[
-        "http://localhost:4321",
-        "http://127.0.0.1:4321",
-        "http://localhost:8787",
-        "http://127.0.0.1:8787",
-    ],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+router: APIRouter = APIRouter()
 
 
-def _load_active() -> Trip:
-    snap_dir = active_snapshot_dir()
+def _prepare_snapshot(snap_dir: Path) -> None:
+    """Fill missing route geometry on disk before a load (best-effort; may write).
+
+    Args:
+        snap_dir (Path): Active snapshot directory.
+    """
     # Auto-fetch real road routes for any transit item that lacks a polyline.
     # Runs before load_trip() so the Pydantic models see complete geometry
     # (Amap for China, Google elsewhere — the choice lives in auto_backfill).
@@ -152,6 +171,20 @@ def _load_active() -> Trip:
             print(f"[server] stitched {fetched} connection route(s)", file=sys.stderr)
     except Exception as exc:  # noqa: BLE001 - stitching is best-effort on load
         print(f"[server] connection stitch skipped: {exc}", file=sys.stderr)
+
+
+def _read_snapshot(snap_dir: Path) -> Trip:
+    """Load a snapshot and hydrate its synthetic connection legs (read-only).
+
+    Args:
+        snap_dir (Path): Active snapshot directory.
+
+    Returns:
+        Trip: The materialized trip.
+
+    Raises:
+        HTTPException: 404 when the snapshot directory is missing.
+    """
     try:
         trip = load_trip(snap_dir)
     except FileNotFoundError as e:
@@ -173,17 +206,76 @@ def _load_active() -> Trip:
     return trip
 
 
-@app.get("/api/health")
+def _load_active() -> Trip:
+    """Backfill and load the active snapshot.
+
+    Returns:
+        Trip: The active trip.
+    """
+    snap_dir: Path = active_snapshot_dir()
+    _prepare_snapshot(snap_dir)
+    return _read_snapshot(snap_dir)
+
+
+def _plan_revisions(request: Request) -> PlanRevisionTracker:
+    """Return the app's shared plan revision tracker.
+
+    Args:
+        request (Request): Incoming request.
+
+    Returns:
+        PlanRevisionTracker: Tracker installed by :func:`create_app`.
+
+    Raises:
+        RuntimeError: If the app was not built with :func:`create_app`.
+    """
+    tracker: object = request.app.state.plan_revisions
+    if not isinstance(tracker, PlanRevisionTracker):
+        raise RuntimeError("app.state.plan_revisions is missing; build the app with create_app()")
+    return tracker
+
+
+def _live_settings(request: Request) -> LiveUpdateSettings:
+    """Return the app's event-stream timing.
+
+    Args:
+        request (Request): Incoming request.
+
+    Returns:
+        LiveUpdateSettings: Settings installed by :func:`create_app`.
+
+    Raises:
+        RuntimeError: If the app was not built with :func:`create_app`.
+    """
+    settings: object = request.app.state.live_updates
+    if not isinstance(settings, LiveUpdateSettings):
+        raise RuntimeError("app.state.live_updates is missing; build the app with create_app()")
+    return settings
+
+
+@router.get("/api/health")
 def health() -> dict[str, str]:
+    """Report liveness.
+
+    Returns:
+        dict[str, str]: ``{"status": "ok"}``.
+    """
     return {"status": "ok"}
 
 
-@app.get("/api/maps-key")
+@router.get("/api/maps-key")
 def maps_key() -> dict[str, object]:
-    """Loopback-only — map JS SDK keys + recommendation for the frontend.
+    """Return the browser map SDK keys and the recommended renderer.
 
-    Google remains the default renderer. For China trips the response may
-    recommend Amap, but the frontend exposes it as an explicit alternative.
+    These keys are meant for the browser, so anyone who can reach this server
+    can read them: local callers on the default loopback bind, or allowlisted
+    tailnet identities when the identity gate is on. Restrict the keys by HTTP
+    referrer at the provider. Google remains the default renderer; for China
+    trips the response may recommend Amap, which the frontend exposes as an
+    explicit alternative.
+
+    Returns:
+        dict[str, object]: Provider, recommendation, available providers and keys.
     """
     s = Settings()
     recommended_provider = "google"
@@ -209,26 +301,87 @@ def maps_key() -> dict[str, object]:
     }
 
 
-@app.get("/api/trip")
-def get_trip() -> JSONResponse:
-    trip = _load_active()
+@router.get("/api/trip")
+def get_trip(request: Request) -> JSONResponse:
+    """Return the active trip with legs, gaps and its content revision.
+
+    Args:
+        request (Request): Incoming request.
+
+    Returns:
+        JSONResponse: ``{"trip", "legs", "gaps", "revision", "snapshot"}``.
+    """
+    snap_dir: Path = active_snapshot_dir()
+    _prepare_snapshot(snap_dir)
+    # Hash after this request's own backfill writes but before reading: the
+    # payload is never older than the revision it reports, and the backfill a
+    # live refetch triggers does not come back as yet another change.
+    plan_revision: PlanRevision = _plan_revisions(request).revision(
+        ActivePlan.from_directory(snap_dir)
+    )
+    trip: Trip = _read_snapshot(snap_dir)
     _strip_stale_waypoints(trip)
     provider = HaversineFallback()  # v1 fallback; Google Distance Matrix wired later
     legs = all_legs(trip, provider)
     gaps = all_gaps(trip)
-    payload = {
+    payload: dict[str, object] = {
         "trip": trip.model_dump(mode="json"),
         "legs": {k: [leg.model_dump(mode="json") for leg in v] for k, v in legs.items()},
         "gaps": [g.model_dump(mode="json") for g in gaps],
+        **plan_revision.to_payload(),
     }
     return JSONResponse(payload)
 
 
-@app.get("/api/places/{place_id}/preview")
+@router.get("/api/trip/revision")
+def get_trip_revision(request: Request) -> dict[str, str | None]:
+    """Return the active plan's content revision without loading or backfilling it.
+
+    Args:
+        request (Request): Incoming request.
+
+    Returns:
+        dict[str, str | None]: ``{"revision": ..., "snapshot": ...}``; the
+        snapshot is ``None`` for the legacy ``plans/active/`` directory or when
+        no plan is configured.
+    """
+    return _plan_revisions(request).current_state().revision.to_payload()
+
+
+@router.get("/api/events")
+async def get_events(request: Request) -> StreamingResponse:
+    """Stream ``revision`` events: one on connect, then one per settled change.
+
+    Args:
+        request (Request): Incoming request; the stream ends when it disconnects.
+
+    Returns:
+        StreamingResponse: A ``text/event-stream`` response.
+    """
+    stream = revision_event_stream(
+        _plan_revisions(request), _live_settings(request), request.is_disconnected
+    )
+    return StreamingResponse(stream, media_type="text/event-stream", headers=dict(SSE_HEADERS))
+
+
+@router.get("/api/places/{place_id}/preview")
 def get_place_preview(
     place_id: str,
     provider: Literal["google", "amap"] = "google",
 ) -> dict[str, object] | None:
+    """Return a location preview (Street View, panorama or photo) for a place.
+
+    Args:
+        place_id (str): Place to preview.
+        provider (Literal["google", "amap"], optional): Preview source family.
+            Defaults to "google".
+
+    Returns:
+        dict[str, object] | None: The preview, or None when no key or imagery exists.
+
+    Raises:
+        HTTPException: 404 when the place is unknown.
+    """
     trip = _load_active()
     place = trip.place_for(place_id)
     if place is None:
@@ -248,8 +401,8 @@ def get_place_preview(
             return None
         from travel_planner.street_view import AmapLocationPreviewResolver
 
-        resolver = AmapLocationPreviewResolver(settings.AMAP_SERVICE_KEY)
-        preview = resolver.resolve(place)
+        amap_resolver = AmapLocationPreviewResolver(settings.AMAP_SERVICE_KEY)
+        preview = amap_resolver.resolve(place)
         return preview.to_dict() if preview is not None else None
 
     if not settings.GOOGLE_MAPS_API_KEY:
@@ -259,8 +412,13 @@ def get_place_preview(
     return preview.to_dict() if preview is not None else None
 
 
-@app.get("/api/days")
+@router.get("/api/days")
 def list_days() -> list[dict[str, object]]:
+    """List the trip's days with a short summary each.
+
+    Returns:
+        list[dict[str, object]]: Date, title, base and item count per day.
+    """
     trip = _load_active()
     return [
         {
@@ -273,8 +431,19 @@ def list_days() -> list[dict[str, object]]:
     ]
 
 
-@app.get("/api/days/{day_date}")
+@router.get("/api/days/{day_date}")
 def get_day(day_date: str) -> dict[str, object]:
+    """Return one day with its computed legs, gaps and referenced places.
+
+    Args:
+        day_date (str): ISO date of the day.
+
+    Returns:
+        dict[str, object]: The day payload.
+
+    Raises:
+        HTTPException: 400 for a malformed date, 404 when the day is missing.
+    """
     trip = _load_active()
     try:
         target = date_t.fromisoformat(day_date)
@@ -301,8 +470,19 @@ def get_day(day_date: str) -> dict[str, object]:
     }
 
 
-@app.get("/api/places/{place_id}")
+@router.get("/api/places/{place_id}")
 def get_place(place_id: str) -> dict[str, object]:
+    """Return cached metadata for one place.
+
+    Args:
+        place_id (str): Place to look up.
+
+    Returns:
+        dict[str, object]: The place.
+
+    Raises:
+        HTTPException: 404 when the place is unknown.
+    """
     trip = _load_active()
     place = trip.place_for(place_id)
     if not place:
@@ -310,8 +490,13 @@ def get_place(place_id: str) -> dict[str, object]:
     return place.model_dump(mode="json")
 
 
-@app.get("/api/budget")
+@router.get("/api/budget")
 def get_budget() -> dict[str, object]:
+    """Roll reservations and item costs up into a budget snapshot.
+
+    Returns:
+        dict[str, object]: Totals by category, overall estimate and ceiling.
+    """
     trip = _load_active()
     by_category: dict[str, float] = {}
     for r in trip.reservations:
@@ -335,24 +520,98 @@ def get_budget() -> dict[str, object]:
     }
 
 
-@app.get("/api/snapshots")
+@router.get("/api/snapshots")
 def get_snapshots() -> dict[str, object]:
+    """List snapshots and the active one.
+
+    Returns:
+        dict[str, object]: ``{"snapshots": [...], "active": name | None}``.
+    """
     return {
         "snapshots": list_snapshots(PLANS_ROOT),
         "active": current_snapshot_name(PLANS_ROOT),
     }
 
 
-@app.post("/api/snapshots/load/{name}")
+@router.post("/api/snapshots/load/{name}")
 def post_snapshots_load(name: str) -> dict[str, str]:
+    """Switch the active snapshot.
+
+    Args:
+        name (str): Snapshot to activate.
+
+    Returns:
+        dict[str, str]: ``{"active": name}``.
+
+    Raises:
+        HTTPException: 404 when the snapshot does not exist.
+    """
     if not (SNAPSHOTS_DIR / name).exists():
         raise HTTPException(status_code=404, detail=f"snapshot {name} not found")
     set_current_snapshot(PLANS_ROOT, name)
     return {"active": name}
 
 
-# Serve the static build at root (so a single `serve` command can host everything).
-if (Path("web") / "dist").exists():
-    app.mount("/", StaticFiles(directory="web/dist", html=True), name="frontend")
-elif OUTPUT_DIR.exists():
-    app.mount("/output", StaticFiles(directory=str(OUTPUT_DIR), html=True), name="output")
+def _mount_frontend(application: FastAPI, frontend_dir: Path | None) -> None:
+    """Serve the static UI build so a single ``serve`` command hosts everything.
+
+    Args:
+        application (FastAPI): App to mount onto; mounts go after the API routes.
+        frontend_dir (Path | None): Built UI directory; ``None`` means ``web/dist``,
+            falling back to ``plans/output`` at ``/output`` when that is missing.
+    """
+    dist: Path = frontend_dir if frontend_dir is not None else _FRONTEND_DIST
+    if dist.exists():
+        application.mount("/", StaticFiles(directory=str(dist), html=True), name="frontend")
+    elif OUTPUT_DIR.exists():
+        application.mount(
+            "/output", StaticFiles(directory=str(OUTPUT_DIR), html=True), name="output"
+        )
+
+
+def create_app(
+    *,
+    allowed_logins: frozenset[str] | None = None,
+    frontend_dir: Path | None = None,
+    live_settings: LiveUpdateSettings | None = None,
+) -> FastAPI:
+    """Build the planner app: API, live updates, optional identity gate, static UI.
+
+    Args:
+        allowed_logins (frozenset[str] | None, optional): Tailnet logins admitted
+            by the identity gate; an empty set disables the gate. Defaults to
+            None, which reads ``Settings().allowed_tailscale_logins``.
+        frontend_dir (Path | None, optional): Built UI to serve at ``/``.
+            Defaults to None, meaning ``web/dist``.
+        live_settings (LiveUpdateSettings | None, optional): Event-stream
+            timing. Defaults to None, meaning production timing.
+
+    Returns:
+        FastAPI: The configured application.
+    """
+    gate_logins: frozenset[str] = (
+        Settings().allowed_tailscale_logins if allowed_logins is None else allowed_logins
+    )
+    application: FastAPI = FastAPI(
+        title="Travel Planner",
+        description="Local trip-planner backend. Loopback by default; optional tailnet gate.",
+        version="0.1.0",
+    )
+    application.state.plan_revisions = PlanRevisionTracker()
+    application.state.live_updates = live_settings or LiveUpdateSettings()
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=_CORS_ORIGINS,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    if gate_logins:
+        # Added last, so it is the outermost middleware: nothing else (CORS
+        # included) runs for a request the gate rejects.
+        application.add_middleware(TailscaleIdentityGate, allowed_logins=gate_logins)
+    application.include_router(router)
+    _mount_frontend(application, frontend_dir)
+    return application
+
+
+app: FastAPI = create_app()
