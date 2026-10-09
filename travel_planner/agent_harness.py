@@ -539,8 +539,12 @@ async def _agent_loop(
                 )
         except ScriptExhaustedError:
             return "script_exhausted", "Offline script ended without a final text response."
-        except Exception:
-            return "model_error", "Model request failed or timed out; raw exceptions are redacted."
+        except Exception as exc:  # noqa: BLE001 - class name only; message redacted
+            return (
+                "model_error",
+                f"Model request failed or timed out ({type(exc).__name__}); "
+                "raw exceptions are redacted.",
+            )
         state["total_tokens"] += reply.input_tokens + reply.output_tokens
         # Tokens include input and are measured after the bounded model call, not predicted.
         if state["total_tokens"] >= budgets.max_total_tokens:
@@ -638,10 +642,11 @@ async def _agent_loop(
                             unknown_outcome=True,
                         )
                         stop_after_batch = "tool_timeout"
-                    except Exception:
+                    except Exception as exc:  # noqa: BLE001 - class name only
                         data = _error(
                             "transport_failure",
-                            "MCP call failed. Inspect state before retrying.",
+                            f"MCP call failed ({type(exc).__name__}). "
+                            "Inspect state before retrying.",
                             unknown_outcome=True,
                         )
                         stop_after_batch = "transport_error"
@@ -756,10 +761,10 @@ async def run_agent(
                 )
     except TimeoutError:
         status, answer = "timed_out", "Run deadline reached; outstanding writes may have completed."
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - class name only; message redacted
         status, answer = (
             "transport_error",
-            "MCP setup/discovery/transport failed; checkpoint retained.",
+            f"MCP setup/discovery/transport failed ({type(exc).__name__}); checkpoint retained.",
         )
     state["status"] = status
     state["answer"] = answer

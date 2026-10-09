@@ -566,3 +566,40 @@ async def test_server_ignores_packages_planted_in_the_workspace(
     )
     assert result.status == "final"
     assert not marker.exists()
+
+
+async def test_model_failure_reason_names_the_exception_class_only(
+    tmp_path: Path,
+    guarded_environment: dict[str, str],
+) -> None:
+    """Report a failing model's exception class without its message.
+
+    Args:
+        tmp_path (Path): Scratch workspace.
+        guarded_environment (dict[str, str]): Offline server environment.
+    """
+
+    class FailingModel(ScriptedModel):
+        """A scripted model whose next reply raises."""
+
+        async def complete(self, *args: Any, **kwargs: Any) -> ModelReply:
+            """Raise a provider-like error carrying a secret.
+
+            Args:
+                *args (Any): Ignored positional arguments.
+                **kwargs (Any): Ignored keyword arguments.
+
+            Returns:
+                ModelReply: Never returns.
+
+            Raises:
+                TimeoutError: Always.
+            """
+            raise TimeoutError("key=must-never-leak")
+
+    result: RunResult = await run_agent(
+        "Inspect", FailingModel([]), tmp_path, server_environment=guarded_environment
+    )
+    assert result.status == "model_error"
+    assert "TimeoutError" in result.answer
+    assert "must-never-leak" not in result.answer
