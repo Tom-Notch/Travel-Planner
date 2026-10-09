@@ -21,8 +21,17 @@ from travel_planner.config import (
     active_snapshot_dir,
 )
 
-# Settings load dotenv per operation; importing the CLI must not promote an
-# unrelated CWD's dotenv into process credentials for explicit-workspace tools.
+# Importing the CLI stays side-effect free. Legacy commands load the repository
+# .env into os.environ as main did (subprocesses such as the PDF renderer read
+# MAP_READY_TIMEOUT_MS, PLAYWRIGHT_CHROMIUM_PATH and proxy/CA variables from it);
+# explicit --workspace runs never promote that dotenv into process credentials.
+_WORKSPACE_SCOPED_COMMANDS: frozenset[str] = frozenset({"build", "export"})
+
+
+def _load_legacy_dotenv() -> None:
+    """Populate ``os.environ`` from the repository ``.env`` for a legacy run."""
+    load_dotenv()
+
 
 app = typer.Typer(name="travel-planner", help="Locally-run trip planner.")
 snapshot_app = typer.Typer(help="Manage trip plan snapshots.")
@@ -47,6 +56,30 @@ app.add_typer(place_app, name="place")
 app.add_typer(day_app, name="day")
 app.add_typer(item_app, name="item")
 app.add_typer(guide_app, name="guide")
+
+
+@app.callback()
+def _root(ctx: typer.Context) -> None:
+    """Load the legacy dotenv unless the command may be workspace-scoped.
+
+    Args:
+        ctx (typer.Context): Click context naming the invoked subcommand.
+    """
+    if ctx.invoked_subcommand not in _WORKSPACE_SCOPED_COMMANDS:
+        _load_legacy_dotenv()
+
+
+@export_app.callback()
+def _export_root(ctx: typer.Context) -> None:
+    """Load the legacy dotenv for export commands without a --workspace option.
+
+    Args:
+        ctx (typer.Context): Click context naming the invoked export command.
+    """
+    if ctx.invoked_subcommand != "pdf":
+        _load_legacy_dotenv()
+
+
 console = Console()
 
 
@@ -448,6 +481,7 @@ def build(
         return
     if workspace is not None:
         raise typer.BadParameter("--workspace requires an explicit --plan")
+    _load_legacy_dotenv()
     snapshot_dir = active_snapshot_dir()
     _stitch_connections(snapshot_dir)
     _enforce_route_guarantee(snapshot_dir)
@@ -669,6 +703,8 @@ def export_pdf_command(
             raise typer.BadParameter("--workspace requires an explicit --plan")
         # Legacy path keeps main's behaviour: the PDF draws no auto-connections,
         # so it is not gated on the route guarantee (load_trip stays strict).
+        _load_legacy_dotenv()
+        settings = Settings()
         snapshot_dir = active_snapshot_dir()
     result = export_pdf(
         snapshot_dir,

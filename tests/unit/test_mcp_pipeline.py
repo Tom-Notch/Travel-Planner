@@ -647,3 +647,55 @@ def test_legacy_export_pdf_is_not_gated_on_uncached_connections(
     result = CliRunner().invoke(app, ["export", "pdf", "--no-poi-images"])
     assert result.exit_code == 0, result.output
     assert exported == [snapshot]
+
+
+def test_legacy_commands_load_dotenv_but_workspace_runs_do_not(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Load the repository dotenv for legacy CLI paths only, as main did.
+
+    Args:
+        workspace (Path): Explicit workspace fixture.
+        tmp_path (Path): Pytest temporary directory.
+        monkeypatch (pytest.MonkeyPatch): Fixture for stubbing dotenv and export.
+    """
+    loads: list[str] = []
+    monkeypatch.setattr("travel_planner.cli.load_dotenv", lambda: loads.append("loaded"))
+    monkeypatch.chdir(tmp_path)
+    runner: CliRunner = CliRunner()
+    pipeline: PlanPipeline = PlanPipeline(workspace)
+    publish(pipeline)
+    scoped = runner.invoke(
+        app, ["export", "pdf", "--plan", "trip", "--workspace", str(workspace), "--no-poi-images"]
+    )
+    assert scoped.exit_code == 1
+    built = runner.invoke(app, ["build", "--plan", "trip", "--workspace", str(workspace)])
+    assert built.exit_code == 1
+    assert loads == []
+    snapshot: Path = tmp_path / "plans" / "snapshots" / "legacy"
+    write_trip(DraftTrip(metadata=metadata()), snapshot)
+
+    def export_fixture(snapshot_dir: Path, **kwargs: Any) -> PdfExportResult:
+        """Record the export instead of rendering.
+
+        Args:
+            snapshot_dir (Path): Snapshot handed to the exporter.
+            **kwargs (Any): Exporter options.
+
+        Returns:
+            PdfExportResult: Placeholder result paths.
+        """
+        return PdfExportResult(
+            pdf_path=tmp_path / "guide.pdf",
+            html_path=tmp_path / "guide.html",
+            assets_dir=tmp_path / "assets",
+        )
+
+    monkeypatch.setattr("travel_planner.cli.active_snapshot_dir", lambda: snapshot)
+    monkeypatch.setattr("travel_planner.exporters.pdf.export_pdf", export_fixture)
+    legacy = runner.invoke(app, ["export", "pdf", "--no-poi-images"])
+    assert legacy.exit_code == 0, legacy.output
+    assert loads == ["loaded"]
+    providers = runner.invoke(app, ["providers"])
+    assert providers.exit_code == 0, providers.output
+    assert loads == ["loaded", "loaded"]
