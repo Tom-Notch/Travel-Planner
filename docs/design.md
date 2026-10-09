@@ -53,7 +53,7 @@ The hierarchy lives on disk as one YAML per day + one JSON per place. See
 │  ├─ render/        — static HTML build                          │
 │  ├─ exporters/     — PDF guidebook, ICS, Calendar push          │
 │  ├─ cli.py         — typer: init, build, serve, snapshot, …    │
-│  └─ server.py      — FastAPI: /api/trip, /api/days, /ws        │
+│  └─ server.py      — FastAPI: /api/trip, /api/events (SSE)     │
 │                                                                  │
 │  ↓ JSON over /api                                                │
 │                                                                  │
