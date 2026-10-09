@@ -22,6 +22,8 @@ write format.
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from datetime import date as date_t
 from datetime import datetime
 from pathlib import Path
@@ -46,11 +48,32 @@ def _load_yaml(p: Path) -> Any:
     return yaml.safe_load(p.read_text(encoding="utf-8")) if p.exists() else None
 
 
-def _dump_yaml(p: Path, data: Any) -> None:
+def _atomic_write_text(p: Path, text: str) -> None:
+    """Write UTF-8 text via a same-directory temporary file renamed into place.
+
+    Concurrent readers (the server, the live-update watcher) therefore see either
+    the old or the new file, never a truncated one.
+
+    Args:
+        p (Path): Destination file; parent directories are created.
+        text (str): Complete file content.
+    """
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(
-        yaml.safe_dump(data, sort_keys=False, allow_unicode=True, default_flow_style=False),
-        encoding="utf-8",
+    descriptor: int
+    temporary_name: str
+    descriptor, temporary_name = tempfile.mkstemp(prefix=f".{p.name}.", suffix=".tmp", dir=p.parent)
+    temporary: Path = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+            output.write(text)
+        os.replace(temporary, p)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _dump_yaml(p: Path, data: Any) -> None:
+    _atomic_write_text(
+        p, yaml.safe_dump(data, sort_keys=False, allow_unicode=True, default_flow_style=False)
     )
 
 
@@ -59,8 +82,7 @@ def _load_json(p: Path) -> Any:
 
 
 def _dump_json(p: Path, data: Any) -> None:
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
+    _atomic_write_text(p, json.dumps(data, indent=2, default=str))
 
 
 def load_trip(snapshot_dir: Path, *, draft: bool = False) -> Trip:

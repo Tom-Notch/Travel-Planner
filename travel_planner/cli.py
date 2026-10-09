@@ -647,6 +647,47 @@ def _build_server_app(logins: frozenset[str], host: str) -> FastAPI:
 
 
 @app.command()
+def activate(
+    plan_id: Annotated[str, typer.Option("--plan", help="Explicit MCP draft/snapshot ID.")],
+    workspace: Annotated[Path, typer.Option("--workspace", help="Absolute data/repository root.")],
+    snapshot_name: Annotated[
+        str | None,
+        typer.Option("--snapshot-name", help="Snapshot to activate under; defaults to --plan."),
+    ] = None,
+) -> None:
+    """Show a draft's current render-ready revision in the local live UI.
+
+    Builds (or reuses) the revision artifact offline, copies it into
+    ``plans/snapshots`` and switches the active pointer. A running server and its
+    open browsers pick the change up without a restart or manual reload.
+
+    Args:
+        plan_id (str): Explicit MCP draft/snapshot ID.
+        workspace (Path): Absolute data/repository root.
+        snapshot_name (str | None, optional): Target snapshot name. Defaults to None,
+            which activates under ``plan_id``.
+
+    Raises:
+        typer.Exit: When the draft is stale or not render-ready, or the target
+            snapshot is hand-maintained.
+    """
+    from travel_planner.mcp_workflow import PlanView, WorkflowError
+    from travel_planner.pipeline import ActivationResult, PlanPipeline
+
+    try:
+        pipeline: PlanPipeline = PlanPipeline(workspace)
+        current: PlanView = pipeline.store.get(plan_id)
+        result: ActivationResult = pipeline.plan_activate(plan_id, current.revision, snapshot_name)
+    except WorkflowError as exc:
+        console.print(f"[red]✗ {exc}[/]")
+        raise typer.Exit(1) from exc
+    console.print(
+        f"[green]✓[/] Active snapshot: {result.snapshot_name} "
+        f"(previously {result.previous_active}; revision {result.revision})"
+    )
+
+
+@app.command()
 def serve(
     open_browser: bool = typer.Option(False, "--open"),
     host: Annotated[

@@ -49,6 +49,13 @@ Notability copies and annotations are not included in this repository.
 - Provider availability describes capability or credential presence, never
   credential values. The host cannot create authorization by supplying a
   Boolean in an ordinary tool call.
+- Activation is the only operation that changes what the local UI shows.
+  `plan_activate` builds (or reuses) the revision artifact offline, copies its
+  snapshot into `plans/snapshots/<snapshot_name>` with a rename swap, marks the
+  copy as activation-owned (`.activated.json`) and atomically repoints
+  `plans/current.yaml`. A snapshot without that marker is hand-maintained and is
+  never replaced; activate under another name instead. Open browsers pick up the
+  change through the server's live-update stream without a manual reload.
 - No bookings, purchases, arbitrary shell execution, or public deployment.
 
 ## Running the tools and harness
@@ -71,6 +78,7 @@ explicit; the MCP client's working directory does not select a plan.
 | `place_resolve`                                             | Explicit bounded provider lookup; returns an unconfirmed candidate, not a uniquely verified destination |
 | `routes_refresh`                                            | Explicit revision-checked missing/stale route refresh; unsupported modes and failures remain unresolved |
 | `plan_build`                                                | Validated, revision-specific local snapshot/output artifact; original snapshots are untouched           |
+| `plan_activate`                                             | Offline: show a render-ready revision in the local UI; never replaces a hand-maintained snapshot        |
 
 Network tools require operator startup `--allow-network`; provider calls are
 bounded by `--max-provider-calls`. The host/model cannot grant this policy in a
@@ -114,6 +122,8 @@ pipeline; legacy active-snapshot commands remain available.
    readiness; repair the draft before claiming the task is complete.
 7. Explicitly resolve/refresh missing provider evidence when server policy
    permits it, validate again, and build the selected revision locally.
+8. Activate the revision so the local UI shows it; connected browsers update by
+   themselves.
 
 ## Evaluation and boundaries
 
