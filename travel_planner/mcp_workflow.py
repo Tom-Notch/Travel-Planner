@@ -48,26 +48,6 @@ _ENDPOINT_TOLERANCE: float = 0.05
 # Server-owned item geometry: only routes refresh/backfill may write these.
 _ROUTE_FIELDS: tuple[str, ...] = ("polyline", "waypoints", "distance_meters", "duration_seconds")
 
-WORKFLOW: str = """Travel planning workflow (offline draft authoring)
-1. Read plan_list and provider_status. Select an explicit plan_id; never guess an active plan.
-2. Read plan_get (or plan_create with typed trip metadata). Keep the returned revision.
-3. Clarify destination, dates, travelers, budget, pacing, constraints, and unknown locations.
-   The agent performs reasoning; MCP supplies operations, not an autonomous planner.
-4. Replace the full typed draft with plan_replace_draft and expected_revision. Preserve
-   untouched fields. Places and geometry must be user-supplied or independently verified;
-   do not invent coordinates, confirmations, prices, or routes. Unrouted transit is a draft.
-5. Read plan_validate. Resolve structural issues, then missing/stale routes and schedule
-   uncertainty. Validate after every edit, and replan when constraints or state change.
-6. On revision_conflict, reread and reconcile the current draft; never blindly retry a stale write.
-7. A render_ready result proves offline structural/geometry checks only, not availability,
-   opening hours, live prices, travel-time feasibility, or successful bookings. Summarize
-   unresolved assumptions for the user. No tool books, pays, fetches, or publishes anything.
-
-Draft documents live in plans/drafts/<id>.json. An existing plans/snapshots/<id> may be
-read as a source, but edits create an independent draft and do not change the active snapshot
-or the source files. Build/serve/export continue to use legacy snapshots, not MCP drafts.
-"""
-
 
 class WorkflowError(ValueError):
     """A recoverable precondition failure with a stable prefix in MCP errors."""
