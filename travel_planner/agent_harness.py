@@ -319,7 +319,20 @@ def _recover_pending(state: JsonObject) -> None:
 
 
 def _server_args(workspace: Path, policy: ServerPolicy) -> list[str]:
-    arguments: list[str] = ["-m", SERVER_MODULE, "--workspace", str(workspace)]
+    """Build the MCP server's interpreter arguments.
+
+    ``-P`` (Python 3.11+ safe path) keeps the server's working directory, the
+    workspace, off ``sys.path``, so a workspace ``travel_planner/``, ``mcp/`` or
+    ``pydantic/`` directory cannot run inside the server with brokered keys.
+
+    Args:
+        workspace (Path): Absolute workspace root, also the server's CWD.
+        policy (ServerPolicy): Operator-chosen network policy.
+
+    Returns:
+        list[str]: Arguments following the Python executable.
+    """
+    arguments: list[str] = ["-P", "-m", SERVER_MODULE, "--workspace", str(workspace)]
     if policy.allow_network:
         arguments.append("--allow-network")
     return arguments

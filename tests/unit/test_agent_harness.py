@@ -536,3 +536,33 @@ async def test_tool_timeout_correlates_unknown_outcome_and_stops_remaining_batch
     assert result.tool_calls == 1
     assert results(result)["timeout"]["execution_outcome_unknown"]
     assert results(result)["must_not_execute"]["error"]["code"] == "batch_stopped"
+
+
+async def test_server_ignores_packages_planted_in_the_workspace(
+    tmp_path: Path,
+    guarded_environment: dict[str, str],
+) -> None:
+    """Run the real server with -P so workspace packages cannot shadow its code.
+
+    Args:
+        tmp_path (Path): Workspace containing a planted ``travel_planner`` package.
+        guarded_environment (dict[str, str]): Offline server environment.
+    """
+    from travel_planner.agent_harness import _server_args
+
+    marker: Path = tmp_path / "planted-code-ran"
+    planted: Path = tmp_path / "travel_planner"
+    planted.mkdir()
+    (planted / "__init__.py").write_text(
+        f"open({str(marker)!r}, 'w').close()\nraise SystemExit('planted package imported')\n",
+        encoding="utf-8",
+    )
+    assert _server_args(tmp_path, ServerPolicy())[:2] == ["-P", "-m"]
+    result: RunResult = await run_agent(
+        "Inspect local state",
+        ScriptedModel([tool("inspect", READ_TOOL, {}), final()]),
+        tmp_path,
+        server_environment=guarded_environment,
+    )
+    assert result.status == "final"
+    assert not marker.exists()
