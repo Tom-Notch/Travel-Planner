@@ -451,3 +451,42 @@ async def test_real_stdio_sdk_offline_planning_trajectory(tmp_path: Path) -> Non
         prompt: Any = await client.get_prompt("plan_trip_workflow", {"plan_id": "offline-trip"})
         assert "revision_conflict" in str(prompt.messages)
     assert not (cwd / "plans").exists()
+
+
+def test_plan_list_reports_malformed_snapshots_without_failing(tmp_path: Path) -> None:
+    """List every plan, marking malformed legacy snapshots unreadable by class name.
+
+    Args:
+        tmp_path (Path): Pytest temporary workspace.
+    """
+    store: DraftStore = DraftStore(tmp_path)
+    store.create(metadata("good"))
+    snapshots: Path = tmp_path / "plans" / "snapshots"
+    bad_yaml: Path = snapshots / "bad-yaml"
+    write_trip(DraftTrip.model_validate(draft_payload("bad-yaml")), bad_yaml)
+    (bad_yaml / "trip.yaml").write_text("metadata: [unclosed\nsecret: hidden\n", encoding="utf-8")
+    missing_key: Path = snapshots / "missing-key"
+    write_trip(DraftTrip.model_validate(draft_payload("missing-key")), missing_key)
+    day_file: Path = next((missing_key / "days").glob("*.yaml"))
+    day_file.write_text("items: []\n", encoding="utf-8")
+    listed: dict[str, Any] = {plan.plan_id: plan for plan in store.list().plans}
+    assert set(listed) == {"good", "bad-yaml", "missing-key"}
+    assert listed["good"].error is None
+    assert listed["bad-yaml"].error == "unreadable_plan: ParserError"
+    assert listed["missing-key"].error == "unreadable_plan: KeyError"
+    assert "hidden" not in store.list().model_dump_json()
+
+
+def test_tool_errors_map_malformed_documents_to_sanitized_class_names() -> None:
+    """Map YAML and key errors from malformed snapshots to sanitized tool errors."""
+    import yaml
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    from travel_planner.mcp_server import _expected_errors
+
+    with pytest.raises(ToolError, match=r"^unreadable_plan: KeyError$"):
+        with _expected_errors(ToolError):
+            raise KeyError("secret-content")
+    with pytest.raises(ToolError, match=r"^unreadable_plan: YAMLError$"):
+        with _expected_errors(ToolError):
+            raise yaml.YAMLError("secret-content")

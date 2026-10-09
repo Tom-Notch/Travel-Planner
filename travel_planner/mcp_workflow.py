@@ -507,6 +507,12 @@ class DraftStore:
         )
 
     def list(self) -> PlanList:
+        """List drafts and snapshots, reporting unreadable entries instead of failing.
+
+        Returns:
+            PlanList: One summary per plan id; malformed plans carry an
+            ``unreadable_plan: <ExceptionClass>`` error.
+        """
         ids: set[str] = set()
         directory: Path
         entry: Path
@@ -538,7 +544,8 @@ class DraftStore:
                         render_ready=view.validation.render_ready,
                     )
                 )
-            except (ValueError, OSError) as exc:
+            except Exception as exc:  # noqa: BLE001 - one bad plan must not break listing
+                # Only the exception class is reported; never the document content.
                 summaries.append(
                     PlanSummary(
                         plan_id=plan_id,

@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+import yaml
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import MCPServerError, ResourceError, ToolError
 from mcp.types import ToolAnnotations
@@ -37,7 +38,17 @@ from travel_planner.pipeline import (
 
 @contextmanager
 def _expected_errors(error_type: type[MCPServerError]) -> Iterator[None]:
-    """Expose actionable precondition failures without leaking filesystem details."""
+    """Expose actionable precondition failures without leaking filesystem details.
+
+    Args:
+        error_type (type[MCPServerError]): MCP error class to raise.
+
+    Yields:
+        None: Control to the wrapped tool or resource body.
+
+    Raises:
+        MCPServerError: A sanitized ``error_type`` for expected failures.
+    """
     try:
         yield
     except WorkflowError as exc:
@@ -46,6 +57,9 @@ def _expected_errors(error_type: type[MCPServerError]) -> Iterator[None]:
         raise error_type("invalid_draft: local document failed schema/format validation") from exc
     except OSError as exc:
         raise error_type("storage_error: local document could not be read or written") from exc
+    except (yaml.YAMLError, KeyError, TypeError, AttributeError) as exc:
+        # Malformed legacy snapshots: report the class only, never document content.
+        raise error_type(f"unreadable_plan: {type(exc).__name__}") from exc
 
 
 def build_server(
