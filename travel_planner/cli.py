@@ -667,9 +667,9 @@ def export_pdf_command(
     else:
         if workspace is not None:
             raise typer.BadParameter("--workspace requires an explicit --plan")
+        # Legacy path keeps main's behaviour: the PDF draws no auto-connections,
+        # so it is not gated on the route guarantee (load_trip stays strict).
         snapshot_dir = active_snapshot_dir()
-        # Export is not a backfill path. Fail before rendering/network on missing routes.
-        _enforce_route_guarantee(snapshot_dir)
     result = export_pdf(
         snapshot_dir,
         output_path=output,

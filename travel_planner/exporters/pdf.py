@@ -22,7 +22,6 @@ import httpx
 from jinja2 import Environment
 
 from travel_planner.config import CACHE_DIR, OUTPUT_DIR, Settings
-from travel_planner.connections import attach_connections
 from travel_planner.enrichers.amap_directions import wgs84_to_gcj02
 from travel_planner.models import Day, Item, ItemType, Place, Reservation, Trip
 from travel_planner.storage import load_trip
@@ -264,7 +263,6 @@ def export_pdf(
     """
 
     trip = load_trip(snapshot_dir)
-    attach_connections(trip, snapshot_dir)
     settings = settings or Settings()
     provider = map_provider
 

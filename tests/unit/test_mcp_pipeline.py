@@ -598,3 +598,52 @@ async def test_real_stdio_pipeline_offline_policy_and_isolated_build(tmp_path: P
         assert not artifact["network_access"]
         assert not (workspace / "plans" / "current.yaml").exists()
         assert not (cwd / "plans").exists()
+
+
+def test_legacy_export_pdf_is_not_gated_on_uncached_connections(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Export the legacy active snapshot even when implicit connections are uncached.
+
+    Args:
+        tmp_path (Path): Pytest temporary directory.
+        monkeypatch (pytest.MonkeyPatch): Fixture for stubbing the snapshot and renderer.
+    """
+    legacy: DraftTrip = draft()
+    stops_only: DraftTrip = legacy.model_copy(
+        update={
+            "days": [
+                legacy.days[0].model_copy(
+                    update={"items": [legacy.days[0].items[0], legacy.days[0].items[2]]}
+                )
+            ]
+        },
+        deep=True,
+    )
+    snapshot: Path = tmp_path / "plans" / "snapshots" / "legacy"
+    write_trip(stops_only, snapshot)
+    exported: list[Path] = []
+
+    def export_fixture(snapshot_dir: Path, **kwargs: Any) -> PdfExportResult:
+        """Record the export instead of rendering.
+
+        Args:
+            snapshot_dir (Path): Snapshot handed to the exporter.
+            **kwargs (Any): Exporter options.
+
+        Returns:
+            PdfExportResult: Placeholder result paths.
+        """
+        exported.append(snapshot_dir)
+        return PdfExportResult(
+            pdf_path=tmp_path / "guide.pdf",
+            html_path=tmp_path / "guide.html",
+            assets_dir=tmp_path / "assets",
+        )
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("travel_planner.cli.active_snapshot_dir", lambda: snapshot)
+    monkeypatch.setattr("travel_planner.exporters.pdf.export_pdf", export_fixture)
+    result = CliRunner().invoke(app, ["export", "pdf", "--no-poi-images"])
+    assert result.exit_code == 0, result.output
+    assert exported == [snapshot]
