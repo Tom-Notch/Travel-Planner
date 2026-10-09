@@ -29,6 +29,7 @@ from travel_planner.street_view import (
     AmapLocationPreviewResolver,
     BaiduPanoramaPreviewResolver,
     LocationPreviewResolver,
+    forget_preview_cache,
 )
 
 DAY_COLORS = [
@@ -278,6 +279,7 @@ def export_pdf(
     preview_cache = (cache_root if cache_root is not None else CACHE_DIR) / "location_preview.json"
     if preview_cache.exists():
         preview_cache.unlink()
+    forget_preview_cache(preview_cache)
     maps_dir.mkdir(parents=True, exist_ok=True)
     poi_dir.mkdir(parents=True, exist_ok=True)
 
@@ -287,16 +289,16 @@ def export_pdf(
     )
     if provider == "amap":
         preview_resolver = (
-            BaiduPanoramaPreviewResolver(settings.BAIDU_MAPS_AK)
+            BaiduPanoramaPreviewResolver(settings.BAIDU_MAPS_AK, cache_path=preview_cache)
             if settings.has_baidu_panorama_key
-            else AmapLocationPreviewResolver(settings.AMAP_SERVICE_KEY)
+            else AmapLocationPreviewResolver(settings.AMAP_SERVICE_KEY, cache_path=preview_cache)
             if settings.has_amap_key
             else None
         )
         map_screenshot_key = settings.AMAP_JS_KEY
     else:
         preview_resolver = (
-            LocationPreviewResolver(settings.GOOGLE_MAPS_API_KEY)
+            LocationPreviewResolver(settings.GOOGLE_MAPS_API_KEY, cache_path=preview_cache)
             if settings.GOOGLE_MAPS_API_KEY
             else None
         )

@@ -699,3 +699,70 @@ def test_legacy_commands_load_dotenv_but_workspace_runs_do_not(
     providers = runner.invoke(app, ["providers"])
     assert providers.exit_code == 0, providers.output
     assert loads == ["loaded", "loaded"]
+
+
+def test_export_pdf_plan_keeps_preview_cache_in_the_workspace_artifact(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Write the location-preview cache under the artifact, never the CWD.
+
+    Only the provider fetch and the Node renderer are stubbed; the real
+    export_pdf -> resolver -> cache-path plumbing runs.
+
+    Args:
+        workspace (Path): Explicit workspace fixture.
+        tmp_path (Path): Pytest temporary directory.
+        monkeypatch (pytest.MonkeyPatch): Fixture for stubbing network and renderer.
+    """
+    from travel_planner.street_view import LocationPoint, LocationPreview, LocationPreviewResolver
+
+    fetched: list[str] = []
+
+    def offline_preview(
+        self: LocationPreviewResolver, place: Any, requested: LocationPoint
+    ) -> LocationPreview:
+        """Return a fallback preview instead of calling Google.
+
+        Args:
+            self (LocationPreviewResolver): Resolver under test.
+            place (Any): Place being previewed.
+            requested (LocationPoint): Requested coordinate.
+
+        Returns:
+            LocationPreview: An offline placeholder preview.
+        """
+        fetched.append(place.id)
+        return LocationPreview(
+            requested=requested, kind="unavailable", image_url=None, click_url=None
+        )
+
+    def no_renderer(*args: Any, **kwargs: Any) -> None:
+        """Skip the Node/Playwright renderer subprocess.
+
+        Args:
+            *args (Any): Ignored positional arguments.
+            **kwargs (Any): Ignored keyword arguments.
+        """
+
+    monkeypatch.setattr(LocationPreviewResolver, "_resolve_uncached", offline_preview)
+    monkeypatch.setattr("travel_planner.exporters.pdf._run_pdf_renderer", no_renderer)
+    pipeline: PlanPipeline = PlanPipeline(
+        workspace, allow_network=True, route_fetcher=fixture_route
+    )
+    view: PlanView = publish(pipeline)
+    refreshed: RefreshResult = pipeline.routes_refresh("trip", view.revision)
+    assert refreshed.validation.render_ready
+    unrelated: Path = tmp_path / "anywhere"
+    unrelated.mkdir()
+    monkeypatch.chdir(unrelated)
+    exported = CliRunner().invoke(
+        app, ["export", "pdf", "--plan", "trip", "--workspace", str(workspace), "--no-poi-images"]
+    )
+    assert exported.exit_code == 0, exported.output
+    assert fetched
+    assert not (unrelated / "plans").exists()
+    caches: list[Path] = list((workspace / "plans" / "artifacts").rglob("location_preview.json"))
+    assert len(caches) == 1
+    assert caches[0].parent.name == "cache"
+    cached: dict[str, Any] = json.loads(caches[0].read_text(encoding="utf-8"))
+    assert {key.split(":", 1)[0] for key in cached} == set(fetched)

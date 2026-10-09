@@ -36,7 +36,8 @@ LocationPreviewKind = Literal[
 
 _CACHE_PATH = CACHE_DIR / "location_preview.json"
 _CACHE_LOCK = threading.Lock()
-_CACHE: dict[str, dict[str, object]] | None = None
+# In-memory caches keyed by their JSON file, so each resolver honours its cache_path.
+_CACHES: dict[Path, dict[str, dict[str, object]]] = {}
 
 
 @dataclass(frozen=True)
@@ -118,14 +119,14 @@ class LocationPreviewResolver:
 
         requested = LocationPoint(lat=place.lat, lng=place.lng)
         cache_key = _cache_key(place, requested)
-        cached = _cache_get(cache_key)
+        cached = _cache_get(self.cache_path, cache_key)
         if cached is not None:
             preview = _preview_from_cache(cached)
             if preview is not None and not _is_cache_stale(cached, preview.kind):
                 return preview
 
         preview = self._resolve_uncached(place, requested)
-        _cache_set(cache_key, preview.to_dict())
+        _cache_set(self.cache_path, cache_key, preview.to_dict())
         return preview
 
     def _resolve_uncached(self, place: Place, requested: LocationPoint) -> LocationPreview:
@@ -523,43 +524,75 @@ def _cache_key(place: Place, requested: LocationPoint) -> str:
     return f"{place.id}:{requested.lat:.6f},{requested.lng:.6f}"
 
 
-def _cache_get(key: str) -> dict[str, object] | None:
+def forget_preview_cache(path: Path) -> None:
+    """Drop the in-memory copy of the preview cache at ``path`` after a reset.
+
+    Args:
+        path (Path): Cache JSON file whose on-disk copy was removed.
+    """
     with _CACHE_LOCK:
-        cache = _load_cache()
-        value = cache.get(key)
+        _CACHES.pop(path, None)
+
+
+def _cache_get(path: Path, key: str) -> dict[str, object] | None:
+    """Read one preview entry from the cache stored at ``path``.
+
+    Args:
+        path (Path): Cache JSON file.
+        key (str): Preview cache key.
+
+    Returns:
+        dict[str, object] | None: The cached payload, if any.
+    """
+    with _CACHE_LOCK:
+        cache: dict[str, dict[str, object]] = _load_cache(path)
+        value: object = cache.get(key)
         return value if isinstance(value, dict) else None
 
 
-def _cache_set(key: str, value: dict[str, object]) -> None:
+def _cache_set(path: Path, key: str, value: dict[str, object]) -> None:
+    """Store one preview entry and persist the cache at ``path``.
+
+    Args:
+        path (Path): Cache JSON file.
+        key (str): Preview cache key.
+        value (dict[str, object]): Preview payload.
+    """
     with _CACHE_LOCK:
-        cache = _load_cache()
-        payload = dict(value)
+        cache: dict[str, dict[str, object]] = _load_cache(path)
+        payload: dict[str, object] = dict(value)
         payload["fetched_at"] = datetime.now(UTC).isoformat()
         cache[key] = payload
-        CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        _CACHE_PATH.write_text(json.dumps(cache, indent=2), encoding="utf-8")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(cache, indent=2), encoding="utf-8")
 
 
-def _load_cache() -> dict[str, dict[str, object]]:
-    global _CACHE
-    if _CACHE is not None:
-        return _CACHE
-    if _CACHE_PATH.exists():
+def _load_cache(path: Path) -> dict[str, dict[str, object]]:
+    """Load (once per process) the preview cache stored at ``path``.
+
+    Args:
+        path (Path): Cache JSON file.
+
+    Returns:
+        dict[str, dict[str, object]]: The mutable in-memory cache for ``path``.
+    """
+    if path in _CACHES:
+        return _CACHES[path]
+    loaded: dict[str, dict[str, object]] = {}
+    if path.exists():
+        payload: object
         try:
-            payload = json.loads(_CACHE_PATH.read_text(encoding="utf-8"))
+            payload = json.loads(path.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             payload = {}
         if isinstance(payload, dict):
-            _CACHE = {
+            loaded = {
                 str(key): value
                 for key, value in payload.items()
                 if isinstance(key, str) and isinstance(value, dict)
             }
-        else:
-            _CACHE = {}
-    else:
-        _CACHE = {}
-    return _CACHE
+    _CACHES[path] = loaded
+    return loaded
 
 
 def _ring_points(lat: float, lng: float, radius_m: int) -> list[tuple[float, float]]:
@@ -626,14 +659,14 @@ class BaiduPanoramaPreviewResolver:
 
         requested = LocationPoint(lat=place.lat, lng=place.lng)
         cache_key = _cache_key(place, requested) + ":baidu-pano"
-        cached = _cache_get(cache_key)
+        cached = _cache_get(self.cache_path, cache_key)
         if cached is not None:
             preview = _preview_from_cache(cached)
             if preview is not None and not _is_cache_stale(cached, preview.kind):
                 return preview
 
         preview = self._resolve_uncached(place, requested)
-        _cache_set(cache_key, preview.to_dict())
+        _cache_set(self.cache_path, cache_key, preview.to_dict())
         return preview
 
     def _resolve_uncached(self, place: Place, requested: LocationPoint) -> LocationPreview:
@@ -727,14 +760,14 @@ class AmapLocationPreviewResolver:
 
         requested = LocationPoint(lat=place.lat, lng=place.lng)
         cache_key = _cache_key(place, requested) + ":amap"
-        cached = _cache_get(cache_key)
+        cached = _cache_get(self.cache_path, cache_key)
         if cached is not None:
             preview = _preview_from_cache(cached)
             if preview is not None and not _is_cache_stale(cached, preview.kind):
                 return preview
 
         preview = self._resolve_uncached(place, requested)
-        _cache_set(cache_key, preview.to_dict())
+        _cache_set(self.cache_path, cache_key, preview.to_dict())
         return preview
 
     def _resolve_uncached(self, place: Place, requested: LocationPoint) -> LocationPreview:
