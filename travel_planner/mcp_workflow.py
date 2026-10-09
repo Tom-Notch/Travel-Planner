@@ -45,6 +45,8 @@ _TELEPORT: frozenset[TransitMode] = frozenset(
     {TransitMode.TRAIN, TransitMode.SUBWAY, TransitMode.FLIGHT}
 )
 _ENDPOINT_TOLERANCE: float = 0.05
+# Server-owned item geometry: only routes refresh/backfill may write these.
+_ROUTE_FIELDS: tuple[str, ...] = ("polyline", "waypoints", "distance_meters", "duration_seconds")
 
 WORKFLOW: str = """Travel planning workflow (offline draft authoring)
 1. Read plan_list and provider_status. Select an explicit plan_id; never guess an active plan.
@@ -376,6 +378,60 @@ def validate_draft(draft: DraftTrip) -> ValidationReport:
     )
 
 
+def _leg_signature(item: Item) -> tuple[ItemType, TransitMode | None, str | None, str | None]:
+    """Identify the leg a cached route was computed for.
+
+    Args:
+        item (Item): An itinerary item.
+
+    Returns:
+        tuple[ItemType, TransitMode | None, str | None, str | None]: Type, mode
+        and endpoint place ids.
+    """
+    return (item.type, item.mode, item.from_place_id, item.to_place_id)
+
+
+def carry_server_routes(current: DraftTrip, proposed: DraftTrip) -> DraftTrip:
+    """Return ``proposed`` with route geometry copied from ``current``.
+
+    Route geometry is written only by the server's refresh/backfill path. A
+    client edit keeps an item's previous geometry while its leg (type, mode,
+    endpoints) is unchanged; a new or re-pointed leg starts without geometry.
+    The implicit-connection ``route_cache`` is always the current one.
+
+    Args:
+        current (DraftTrip): The currently published revision.
+        proposed (DraftTrip): The client-supplied replacement.
+
+    Returns:
+        DraftTrip: A new draft; neither input is mutated.
+    """
+    previous: dict[str, DraftItem] = {item.id: item for day in current.days for item in day.items}
+    days: list[DraftDay] = []
+    day: DraftDay
+    for day in proposed.days:
+        items: list[DraftItem] = []
+        item: DraftItem
+        for item in day.items:
+            prior: DraftItem | None = previous.get(item.id)
+            keep: bool = prior is not None and _leg_signature(prior) == _leg_signature(item)
+            source: DraftItem | None = prior if keep else None
+            update: dict[str, Any] = {
+                field: (
+                    getattr(source, field)
+                    if source is not None
+                    else Item.model_fields[field].get_default(call_default_factory=True)
+                )
+                for field in _ROUTE_FIELDS
+            }
+            items.append(item.model_copy(update=update, deep=True))
+        days.append(day.model_copy(update={"items": items}))
+    route_cache: dict[str, CachedRoute] = {
+        key: value.model_copy() for key, value in current.route_cache.items()
+    }
+    return proposed.model_copy(update={"days": days, "route_cache": route_cache}, deep=True)
+
+
 class DraftStore:
     """An explicit workspace; atomic JSON publication and per-plan writer locks."""
 
@@ -535,7 +591,34 @@ class DraftStore:
                 raise WorkflowError(f"already_exists: plan {plan_id!r} already exists")
             return self._write(plan_id, draft)
 
-    def replace(self, plan_id: str, expected_revision: str, draft: DraftTrip) -> PlanView:
+    def replace(
+        self,
+        plan_id: str,
+        expected_revision: str,
+        draft: DraftTrip,
+        *,
+        trusted_routes: bool = False,
+    ) -> PlanView:
+        """Atomically replace a draft if its revision still matches.
+
+        Route geometry is server-owned. Unless ``trusted_routes`` is set by the
+        routes refresh path, ``route_cache`` and every item's route fields are
+        carried over from the current revision and caller-supplied values are
+        ignored, so an authoring edit can neither forge nor delete a route.
+
+        Args:
+            plan_id (str): Explicit plan identifier.
+            expected_revision (str): Revision the caller last observed.
+            draft (DraftTrip): Proposed full draft document.
+            trusted_routes (bool): Keep ``draft``'s route geometry verbatim; only
+                for server-side route refresh/backfill.
+
+        Returns:
+            PlanView: The newly published draft view.
+
+        Raises:
+            WorkflowError: On invalid drafts, revision conflicts or id changes.
+        """
         require_id(plan_id)
         report: ValidationReport = validate_draft(draft)
         if not report.structure_valid:
@@ -546,7 +629,10 @@ class DraftStore:
                 raise WorkflowError("revision_conflict: reread and reconcile before replacing")
             if draft.metadata.id != current.draft.metadata.id:
                 raise WorkflowError("invalid_draft: existing trip metadata id cannot change")
-            return self._write(plan_id, draft)
+            published: DraftTrip = (
+                draft if trusted_routes else carry_server_routes(current.draft, draft)
+            )
+            return self._write(plan_id, published)
 
     def provider_status(self) -> ProviderStatus:
         env_file: Path = self._contained(self.workspace / ".env")

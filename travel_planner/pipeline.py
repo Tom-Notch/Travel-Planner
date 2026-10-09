@@ -61,6 +61,9 @@ PIPELINE_WORKFLOW: str = """Travel planning workflow
    copying coordinates into plan_replace_draft. Never invent routes or prices.
 5. Replace the full draft with plan_replace_draft and expected_revision, preserving
    untouched fields. Missing routes are permitted in drafts; plan_validate reports them.
+   Route geometry is server-owned: plan_replace_draft ignores route_cache and item
+   polyline/waypoints/distance_meters/duration_seconds, keeping the current revision's
+   values while a leg's type, mode and endpoints are unchanged (a changed leg loses them).
 6. Explicitly call routes_refresh with the current expected_revision to request
    only missing/stale routes. Per-operation provider calls are bounded by server
    policy. Unsupported modes, absent credentials, failures and limits remain
@@ -422,7 +425,8 @@ class PlanPipeline:
         # Provider work happens outside the writer lock. Compare-and-swap prevents
         # a slow provider response from overwriting a concurrent authoring edit.
         if changed:
-            current = self.store.replace(plan_id, expected_revision, draft)
+            # The only writer of server-owned route geometry.
+            current = self.store.replace(plan_id, expected_revision, draft, trusted_routes=True)
         elif self.store.get(plan_id).revision != expected_revision:
             raise WorkflowError("revision_conflict: draft changed while refreshing; reread")
         return RefreshResult(

@@ -345,8 +345,6 @@ async def test_full_planning_loop_validates_reconciles_and_persists_draft(
     tmp_path: Path,
     guarded_environment: dict[str, str],
 ) -> None:
-    import polyline
-
     from travel_planner.mcp_workflow import DraftStore, PlanView
 
     metadata: JsonObject = {
@@ -370,23 +368,22 @@ async def test_full_planning_loop_validates_reconciles_and_persists_draft(
                 "items": [
                     {"id": "visit", "title": "Museum visit", "place_id": "museum"},
                     {
-                        "id": "walk",
-                        "title": "Walk",
+                        "id": "ride",
+                        "title": "Light rail",
                         "type": "transit",
-                        "mode": "walking",
+                        "mode": "train",
                         "from_place_id": "museum",
-                        "to_place_id": "park",
-                        "place_id": "park",
                     },
                     {"id": "park-time", "title": "Park", "place_id": "park"},
                 ],
             }
         ],
     }
+    # Route geometry is server-owned, so the agent resolves the unknown endpoint
+    # of a rail leg (which needs no road polyline) rather than writing a route.
     resolved: JsonObject = json.loads(json.dumps(draft))
-    resolved["days"][0]["items"][1]["polyline"] = polyline.encode(
-        [(40.44, -79.95), (40.45, -79.96)],
-    )
+    resolved["days"][0]["items"][1]["to_place_id"] = "park"
+    resolved["days"][0]["items"][1]["place_id"] = "park"
     script: list[JsonObject] = [
         tool("catalog", "plan_list", {}),
         tool("providers", "provider_status", {}),
@@ -434,7 +431,7 @@ async def test_full_planning_loop_validates_reconciles_and_persists_draft(
         ),
     ]
     result: RunResult = await run_agent(
-        "Use the supplied museum/park coordinates and route. Prepare a one-day local draft.",
+        "Use the supplied museum/park coordinates and rail leg. Prepare a one-day local draft.",
         ScriptedModel(script),
         tmp_path,
         server_environment=guarded_environment,

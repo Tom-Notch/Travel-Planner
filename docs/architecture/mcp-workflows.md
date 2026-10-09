@@ -40,6 +40,12 @@ Notability copies and annotations are not included in this repository.
   lock against unrelated editors.
 - Missing route geometry is valid **draft state**, not evidence that a trip is
   publishable. Integrity and route findings must remain distinguishable.
+- Route geometry is **server-owned**. `plan_replace_draft` ignores a caller's
+  `route_cache` and item `polyline`, `waypoints`, `distance_meters` and
+  `duration_seconds`; it carries them over from the current revision while a
+  leg's type, mode and endpoints are unchanged, and drops them for a changed or
+  new leg. Only `routes_refresh` (or a legacy snapshot's backfilled files) can
+  supply them, so a model cannot make a straight line look routed.
 - Provider availability describes capability or credential presence, never
   credential values. The host cannot create authorization by supplying a
   Boolean in an ordinary tool call.

@@ -491,6 +491,17 @@ async def test_real_stdio_pipeline_offline_policy_and_isolated_build(tmp_path: P
     )
     cwd: Path = tmp_path / "cwd"
     cwd.mkdir()
+    # Legacy snapshot files written by a backfill are the trusted geometry source.
+    routed: DraftTrip = draft().model_copy(
+        update={"metadata": metadata().model_copy(update={"id": "routed"})}, deep=True
+    )
+    routed.days[0].items[1].polyline = polyline.encode([(40.44, -79.95), (40.45, -79.96)])
+    routed_snapshot: Path = workspace / "plans" / "snapshots" / "routed"
+    write_trip(routed, routed_snapshot)
+    (routed_snapshot / "route_cache.json").write_text(
+        json.dumps({"b->c": {"polyline": polyline.encode([(40.45, -79.96), (40.46, -79.97)])}}),
+        encoding="utf-8",
+    )
     parameters: StdioServerParameters = StdioServerParameters(
         command=sys.executable,
         args=["-m", "travel_planner.mcp_server", "--workspace", str(workspace)],
@@ -541,25 +552,45 @@ async def test_real_stdio_pipeline_offline_policy_and_isolated_build(tmp_path: P
         )
         assert blocked.is_error
         assert "not_render_ready" in str(blocked.content)
-        ready: DraftTrip = draft()
-        ready.days[0].items[1].polyline = polyline.encode([(40.44, -79.95), (40.45, -79.96)])
-        ready.route_cache["b->c"] = CachedRoute(
+        forged: DraftTrip = draft()
+        forged.notes = "Forged geometry is ignored"
+        forged.days[0].items[1].polyline = polyline.encode([(40.44, -79.95), (40.45, -79.96)])
+        forged.route_cache["b->c"] = CachedRoute(
             polyline=polyline.encode([(40.45, -79.96), (40.46, -79.97)])
         )
-        updated = data(
+        rejected = data(
             await client.call_tool(
                 "plan_replace_draft",
                 {
                     "plan_id": "trip",
                     "expected_revision": edited["revision"],
-                    "draft": ready.model_dump(mode="json"),
+                    "draft": forged.model_dump(mode="json"),
+                },
+            )
+        )
+        assert rejected["draft"]["notes"] == "Forged geometry is ignored"
+        assert rejected["draft"]["route_cache"] == {}
+        assert not rejected["validation"]["render_ready"]
+        source = data(await client.call_tool("plan_get", {"plan_id": "routed"}))
+        assert source["validation"]["render_ready"]
+        edit: dict[str, Any] = source["draft"]
+        edit["notes"] = "Edited; server keeps backfilled geometry"
+        edit["route_cache"] = {}
+        updated = data(
+            await client.call_tool(
+                "plan_replace_draft",
+                {
+                    "plan_id": "routed",
+                    "expected_revision": source["revision"],
+                    "draft": edit,
                 },
             )
         )
         assert updated["validation"]["render_ready"]
+        assert set(updated["draft"]["route_cache"]) == {"b->c"}
         artifact = data(
             await client.call_tool(
-                "plan_build", {"plan_id": "trip", "expected_revision": updated["revision"]}
+                "plan_build", {"plan_id": "routed", "expected_revision": updated["revision"]}
             )
         )
         assert Path(artifact["index_html"]).is_file()

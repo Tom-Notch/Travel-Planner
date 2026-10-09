@@ -100,6 +100,17 @@ def build_server(
         Preserve untouched fields from plan_get. Typed transit may lack geometry,
         but dangling references, invalid dates/timezones and duplicate IDs fail.
         Existing snapshots are copied into independent drafts, never overwritten.
+        Route geometry is server-owned: route_cache and item polyline, waypoints,
+        distance_meters and duration_seconds are ignored here and carried over from
+        the current revision while a leg is unchanged; only routes_refresh writes them.
+
+        Args:
+            plan_id (str): Explicit plan identifier.
+            expected_revision (str): Revision returned by the last plan_get/write.
+            draft (DraftTrip): Full replacement draft.
+
+        Returns:
+            PlanView: The published draft, revision and validation.
         """
         with _expected_errors(ToolError):
             return store.replace(plan_id, expected_revision, draft)
@@ -134,8 +145,19 @@ def build_server(
     ) -> RefreshResult:
         """Refresh only missing/stale routes under a server-owned provider-call bound.
 
+        This is the only tool that writes route geometry (route_cache and item
+        polylines); plan_replace_draft cannot supply or delete it.
+
         Returns per-route outcomes. Unsupported modes and failures remain
         unresolved. A concurrent draft edit causes revision_conflict, not overwrite.
+
+        Args:
+            plan_id (str): Explicit plan identifier.
+            expected_revision (str): Revision the caller last observed.
+            provider (ProviderChoice): Routing provider, or "auto".
+
+        Returns:
+            RefreshResult: Per-route outcomes, new revision and validation.
         """
         with _expected_errors(ToolError):
             return pipeline.routes_refresh(plan_id, expected_revision, provider)

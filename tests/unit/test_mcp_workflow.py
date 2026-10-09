@@ -216,6 +216,71 @@ def test_implicit_route_cache_and_stale_geometry() -> None:
     )
 
 
+def test_replace_ignores_forged_route_geometry(tmp_path: Path) -> None:
+    """Ignore client-written polylines and route caches on draft replacement.
+
+    Args:
+        tmp_path (Path): Pytest temporary workspace.
+    """
+    store: DraftStore = DraftStore(tmp_path)
+    initial: PlanView = store.create(metadata())
+    straight: str = polyline.encode([(40.44, -79.95), (40.45, -79.96)])
+    forged: dict[str, Any] = draft_payload()
+    forged["days"][0]["items"][1]["polyline"] = straight
+    forged["days"][0]["items"][1]["waypoints"] = [(40.44, -79.95), (40.45, -79.96)]
+    forged["days"][0]["items"][1]["distance_meters"] = 1
+    forged["days"][0]["items"][1]["duration_seconds"] = 1
+    forged["route_cache"] = {"museum->park": {"polyline": straight}}
+    replaced: PlanView = store.replace(
+        "offline-trip", initial.revision, DraftTrip.model_validate(forged)
+    )
+    leg: Any = replaced.draft.days[0].items[1]
+    assert leg.polyline is None
+    assert leg.waypoints == []
+    assert leg.distance_meters is None
+    assert leg.duration_seconds is None
+    assert replaced.draft.route_cache == {}
+    assert not replaced.validation.render_ready
+    assert any("missing real route" in issue for issue in replaced.validation.readiness_issues)
+
+
+def test_replace_carries_server_routes_and_drops_them_for_changed_legs(tmp_path: Path) -> None:
+    """Keep backfilled geometry across edits that omit it; drop it for a re-pointed leg.
+
+    Args:
+        tmp_path (Path): Pytest temporary workspace.
+    """
+    routed: str = polyline.encode([(40.44, -79.95), (40.45, -79.96)])
+    seeded: dict[str, Any] = draft_payload()
+    seeded["days"][0]["items"][1]["polyline"] = routed
+    seeded["days"][0]["items"].append({"id": "third", "title": "Museum", "place_id": "museum"})
+    snapshot: Path = tmp_path / "plans" / "snapshots" / "offline-trip"
+    write_trip(DraftTrip.model_validate(seeded), snapshot)
+    cache: dict[str, dict[str, str]] = {
+        "park->museum": {"polyline": polyline.encode([(40.45, -79.96), (40.44, -79.95)])}
+    }
+    (snapshot / "route_cache.json").write_text(json.dumps(cache), encoding="utf-8")
+    store: DraftStore = DraftStore(tmp_path)
+    view: PlanView = store.get("offline-trip")
+    assert view.validation.render_ready
+    edit: dict[str, Any] = view.draft.model_dump(mode="json")
+    edit["notes"] = "Edited without geometry"
+    edit["days"][0]["items"][1]["polyline"] = None
+    edit.pop("route_cache")
+    kept: PlanView = store.replace("offline-trip", view.revision, DraftTrip.model_validate(edit))
+    assert kept.draft.notes == "Edited without geometry"
+    assert kept.draft.days[0].items[1].polyline == routed
+    assert set(kept.draft.route_cache) == {"park->museum"}
+    assert kept.validation.render_ready
+    repointed: dict[str, Any] = kept.draft.model_dump(mode="json")
+    repointed["days"][0]["items"][1]["mode"] = "driving"
+    moved: PlanView = store.replace(
+        "offline-trip", kept.revision, DraftTrip.model_validate(repointed)
+    )
+    assert moved.draft.days[0].items[1].polyline is None
+    assert not moved.validation.render_ready
+
+
 def test_waypoint_only_and_unrelated_transit_do_not_claim_readiness() -> None:
     payload: dict[str, Any] = draft_payload()
     payload["days"][0]["items"][1]["waypoints"] = [(40.44, -79.95), (40.45, -79.96)]
@@ -331,9 +396,11 @@ async def test_real_stdio_sdk_offline_planning_trajectory(tmp_path: Path) -> Non
             await client.call_tool("plan_get", {"plan_id": "offline-trip"})
         )
         assert got["revision"] == edited["revision"]
+        # A model-written straight polyline is ignored: geometry is server-owned.
         payload["days"][0]["items"][1]["polyline"] = polyline.encode(
             [(40.44, -79.95), (40.45, -79.96)]
         )
+        payload["notes"] = "Forged route attempt"
         ready: dict[str, Any] = result_data(
             await client.call_tool(
                 "plan_replace_draft",
@@ -344,11 +411,13 @@ async def test_real_stdio_sdk_offline_planning_trajectory(tmp_path: Path) -> Non
                 },
             )
         )
-        assert ready["validation"]["render_ready"]
+        assert ready["draft"]["notes"] == "Forged route attempt"
+        assert ready["draft"]["days"][0]["items"][1]["polyline"] is None
+        assert not ready["validation"]["render_ready"]
         report: dict[str, Any] = result_data(
             await client.call_tool("plan_validate", {"plan_id": "offline-trip"})
         )
-        assert report["render_ready"]
+        assert not report["render_ready"]
         conflict: CallToolResult = await client.call_tool(
             "plan_replace_draft",
             {
