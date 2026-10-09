@@ -21,8 +21,8 @@ from travel_planner.config import (
     active_snapshot_dir,
 )
 
-# Load .env at CLI entry — keeps library imports side-effect free.
-load_dotenv()
+# Settings load dotenv per operation; importing the CLI must not promote an
+# unrelated CWD's dotenv into process credentials for explicit-workspace tools.
 
 app = typer.Typer(name="travel-planner", help="Locally-run trip planner.")
 snapshot_app = typer.Typer(help="Manage trip plan snapshots.")
@@ -418,10 +418,36 @@ def _enforce_route_guarantee(snapshot_dir: Path) -> None:
 @app.command()
 def build(
     open_browser: bool = typer.Option(False, "--open"),
+    plan_id: str | None = typer.Option(None, "--plan", help="Explicit MCP draft/snapshot ID."),
+    workspace: Annotated[
+        Path | None, typer.Option("--workspace", help="Absolute data/repository root.")
+    ] = None,
 ) -> None:
-    """Build the static HTML output to plans/output/."""
+    """Build a validated explicit draft, or the legacy active snapshot."""
     from travel_planner.render.builder import build_static
 
+    if plan_id is not None:
+        from travel_planner.mcp_workflow import WorkflowError
+        from travel_planner.pipeline import PlanPipeline
+
+        if workspace is None:
+            raise typer.BadParameter("--workspace is required with --plan")
+        try:
+            pipeline = PlanPipeline(workspace)
+            current = pipeline.store.get(plan_id)
+            artifact = pipeline.plan_build(plan_id, current.revision)
+        except WorkflowError as exc:
+            console.print(f"[red]✗ {exc}[/]")
+            raise typer.Exit(1) from exc
+        console.print(f"[green]✓[/] Built {artifact.index_html}")
+        if open_browser:
+            if shutil.which("open"):
+                subprocess.run(["open", artifact.index_html], check=False)  # noqa: S603, S607
+            elif shutil.which("xdg-open"):
+                subprocess.run(["xdg-open", artifact.index_html], check=False)  # noqa: S603, S607
+        return
+    if workspace is not None:
+        raise typer.BadParameter("--workspace requires an explicit --plan")
     snapshot_dir = active_snapshot_dir()
     _stitch_connections(snapshot_dir)
     _enforce_route_guarantee(snapshot_dir)
@@ -604,22 +630,56 @@ def export_pdf_command(
             help="Map renderer for screenshots and POI previews: google or amap.",
         ),
     ] = "google",
+    plan_id: str | None = typer.Option(None, "--plan", help="Explicit MCP draft/snapshot ID."),
+    workspace: Annotated[
+        Path | None, typer.Option("--workspace", help="Absolute data/repository root.")
+    ] = None,
 ) -> None:
-    """Export the active trip as an A4 PDF guidebook with route screenshots."""
+    """Export a validated explicit draft, or active trip, as an A4 PDF guidebook."""
     from travel_planner.exporters.pdf import export_pdf
 
     if map_provider not in ("google", "amap"):
         raise typer.BadParameter("--map-provider must be google or amap")
     provider = cast(Literal["google", "amap"], map_provider)
 
-    snapshot_dir = active_snapshot_dir()
+    settings = Settings()
+    export_root: Path | None = None
+    cache_root: Path | None = None
+    web_root: Path | None = None
+    if plan_id is not None:
+        from travel_planner.mcp_workflow import WorkflowError
+        from travel_planner.pipeline import PlanPipeline
+
+        if workspace is None:
+            raise typer.BadParameter("--workspace is required with --plan")
+        try:
+            pipeline = PlanPipeline(workspace)
+            current = pipeline.store.get(plan_id)
+            artifact = pipeline.plan_build(plan_id, current.revision)
+            snapshot_dir = Path(artifact.snapshot_directory)
+            settings = pipeline.settings()
+            export_root = Path(artifact.artifact_directory) / "pdf"
+            cache_root = Path(artifact.artifact_directory) / "cache"
+            web_root = pipeline.store._contained(pipeline.store.workspace / "web")
+        except WorkflowError as exc:
+            console.print(f"[red]✗ {exc}[/]")
+            raise typer.Exit(1) from exc
+    else:
+        if workspace is not None:
+            raise typer.BadParameter("--workspace requires an explicit --plan")
+        snapshot_dir = active_snapshot_dir()
+        # Export is not a backfill path. Fail before rendering/network on missing routes.
+        _enforce_route_guarantee(snapshot_dir)
     result = export_pdf(
         snapshot_dir,
         output_path=output,
-        settings=Settings(),
+        settings=settings,
         include_poi_images=poi_images and max_poi_images_per_day > 0,
         max_poi_images_per_day=max_poi_images_per_day,
         map_provider=provider,
+        export_root=export_root,
+        cache_root=cache_root,
+        web_root=web_root,
     )
     console.print(f"[green]✓[/] PDF guidebook written to {result.pdf_path}")
     console.print(f"[dim]HTML source: {result.html_path}[/]")

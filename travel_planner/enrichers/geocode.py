@@ -98,12 +98,12 @@ def geocode(
     international provider choice. Returns ``None`` when no usable key exists or
     the location cannot be resolved.
     """
-    s = settings or Settings()  # type: ignore[call-arg]
+    s = settings or Settings()
     prefer: Provider = detect_map_provider(region_hint or query)
 
     order: list[Provider] = ["amap", "google"] if prefer == "amap" else ["google", "amap"]
     for provider in order:
-        if provider == "amap" and s.has_amap_key:
+        if provider == "amap" and s.AMAP_SERVICE_KEY:
             result = _geocode_amap(query, s.AMAP_SERVICE_KEY)
             if result:
                 return result

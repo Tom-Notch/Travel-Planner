@@ -1,0 +1,210 @@
+"""Official MCP SDK stdio transport for explicit travel planning workflows.
+
+Install the optional ``mcp`` extra and pass an explicit absolute workspace.
+No HTTP listener, implicit CWD state, or credential values. Enrichment is opt-in.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import MCPServerError, ResourceError, ToolError
+from mcp.types import ToolAnnotations
+
+from travel_planner.mcp_workflow import (
+    DraftStore,
+    DraftTrip,
+    PlanList,
+    PlanView,
+    ProviderStatus,
+    ValidationReport,
+    WorkflowError,
+)
+from travel_planner.models import TripMetadata
+from travel_planner.pipeline import (
+    PIPELINE_WORKFLOW,
+    BuildArtifact,
+    PlaceResolution,
+    PlanPipeline,
+    ProviderChoice,
+    RefreshResult,
+)
+
+
+@contextmanager
+def _expected_errors(error_type: type[MCPServerError]) -> Iterator[None]:
+    """Expose actionable precondition failures without leaking filesystem details."""
+    try:
+        yield
+    except WorkflowError as exc:
+        raise error_type(str(exc)) from exc
+    except ValueError as exc:
+        raise error_type("invalid_draft: local document failed schema/format validation") from exc
+    except OSError as exc:
+        raise error_type("storage_error: local document could not be read or written") from exc
+
+
+def build_server(
+    workspace: Path, *, allow_network: bool = False, max_provider_calls: int = 8
+) -> MCPServer[None]:
+    """Bind tools to one explicit local workspace without activating a snapshot."""
+    pipeline: PlanPipeline = PlanPipeline(
+        workspace, allow_network=allow_network, max_provider_calls=max_provider_calls
+    )
+    store: DraftStore = pipeline.store
+    server: MCPServer[None] = MCPServer(
+        "travel-planner", instructions=PIPELINE_WORKFLOW, version="0.1.0", log_level="WARNING"
+    )
+    read: ToolAnnotations = ToolAnnotations(
+        read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False
+    )
+    write: ToolAnnotations = ToolAnnotations(
+        read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False
+    )
+    network_read: ToolAnnotations = ToolAnnotations(
+        read_only_hint=True, destructive_hint=False, idempotent_hint=False, open_world_hint=True
+    )
+    network_write: ToolAnnotations = ToolAnnotations(
+        read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True
+    )
+    artifact_write: ToolAnnotations = ToolAnnotations(
+        read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False
+    )
+
+    @server.tool(annotations=read)
+    def plan_list() -> PlanList:
+        """List local snapshots and drafts, including unreadable entries; never fetch."""
+        with _expected_errors(ToolError):
+            return store.list()
+
+    @server.tool(annotations=read)
+    def plan_get(plan_id: str) -> PlanView:
+        """Read an explicit plan's full draft, revision and readiness, even with missing routes."""
+        with _expected_errors(ToolError):
+            return store.get(plan_id)
+
+    @server.tool(annotations=write)
+    def plan_create(metadata: TripMetadata) -> PlanView:
+        """Create a new offline draft with typed dates and IANA timezone; existing IDs fail."""
+        with _expected_errors(ToolError):
+            return store.create(metadata)
+
+    @server.tool(annotations=write)
+    def plan_replace_draft(plan_id: str, expected_revision: str, draft: DraftTrip) -> PlanView:
+        """Atomically replace the whole draft if its revision matches; reread conflicts.
+
+        Preserve untouched fields from plan_get. Typed transit may lack geometry,
+        but dangling references, invalid dates/timezones and duplicate IDs fail.
+        Existing snapshots are copied into independent drafts, never overwritten.
+        """
+        with _expected_errors(ToolError):
+            return store.replace(plan_id, expected_revision, draft)
+
+    @server.tool(annotations=read)
+    def plan_validate(plan_id: str) -> ValidationReport:
+        """Check structure and route readiness offline; not live feasibility or availability."""
+        with _expected_errors(ToolError):
+            return store.get(plan_id).validation
+
+    @server.tool(annotations=read)
+    def provider_status() -> ProviderStatus:
+        """Report only configured credential presence, not values or authentication; no network."""
+        with _expected_errors(ToolError):
+            return pipeline.provider_status()
+
+    @server.tool(annotations=network_read)
+    def place_resolve(
+        query: str, region_hint: str = "", provider: ProviderChoice = "auto"
+    ) -> PlaceResolution:
+        """Explicit bounded geocode; returns unconfirmed evidence, never edits places.
+
+        Network must be enabled by the server owner at startup. An unavailable
+        result remains unknown; a top candidate requires independent/user confirmation.
+        """
+        with _expected_errors(ToolError):
+            return pipeline.place_resolve(query, region_hint, provider)
+
+    @server.tool(annotations=network_write)
+    def routes_refresh(
+        plan_id: str, expected_revision: str, provider: ProviderChoice = "auto"
+    ) -> RefreshResult:
+        """Refresh only missing/stale routes under a server-owned provider-call bound.
+
+        Returns per-route outcomes. Unsupported modes and failures remain
+        unresolved. A concurrent draft edit causes revision_conflict, not overwrite.
+        """
+        with _expected_errors(ToolError):
+            return pipeline.routes_refresh(plan_id, expected_revision, provider)
+
+    @server.tool(annotations=artifact_write)
+    def plan_build(plan_id: str, expected_revision: str) -> BuildArtifact:
+        """Build a render-ready revision offline into isolated local artifacts.
+
+        Never changes active pointers or legacy snapshots. Rejects missing/stale
+        route geometry and unresolved structure; makes no provider/network calls.
+        """
+        with _expected_errors(ToolError):
+            return pipeline.plan_build(plan_id, expected_revision)
+
+    @server.resource("travel://plans", mime_type="application/json")
+    def plans_resource() -> str:
+        """Local plan index; read-only and offline."""
+        with _expected_errors(ResourceError):
+            return store.list().model_dump_json()
+
+    @server.resource("travel://plans/{plan_id}", mime_type="application/json")
+    def plan_resource(plan_id: str) -> str:
+        """An explicit local plan draft and its current revision."""
+        with _expected_errors(ResourceError):
+            return store.get(plan_id).model_dump_json()
+
+    @server.resource("travel://workflow", mime_type="text/plain")
+    def workflow_resource() -> str:
+        """Workflow contract, preconditions, conflict recovery and operation boundaries."""
+        return PIPELINE_WORKFLOW
+
+    @server.prompt()
+    def plan_trip_workflow(plan_id: str | None = None) -> str:
+        """Guide the host agent through explicit, validated, revision-aware planning."""
+        selected: str = (
+            f"Selected plan_id: {plan_id}.\n" if plan_id else "Select a plan_id first.\n"
+        )
+        return selected + PIPELINE_WORKFLOW
+
+    return server
+
+
+def main() -> None:
+    parser: argparse.ArgumentParser = argparse.ArgumentParser(
+        description="Travel-Planner MCP server (stdio only; offline by default)"
+    )
+    parser.add_argument(
+        "--workspace", required=True, type=Path, help="Absolute repository/data root"
+    )
+    parser.add_argument(
+        "--allow-network", action="store_true", help="Allow explicit bounded provider tools"
+    )
+    parser.add_argument(
+        "--max-provider-calls",
+        type=int,
+        default=8,
+        help="Maximum provider calls per enrichment operation (1-50; default 8)",
+    )
+    args: argparse.Namespace = parser.parse_args()
+    try:
+        server: MCPServer[None] = build_server(
+            args.workspace,
+            allow_network=args.allow_network,
+            max_provider_calls=args.max_provider_calls,
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
+    server.run(transport="stdio")
+
+
+if __name__ == "__main__":
+    main()

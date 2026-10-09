@@ -22,6 +22,7 @@ import httpx
 from jinja2 import Environment
 
 from travel_planner.config import CACHE_DIR, OUTPUT_DIR, Settings
+from travel_planner.connections import attach_connections
 from travel_planner.enrichers.amap_directions import wgs84_to_gcj02
 from travel_planner.models import Day, Item, ItemType, Place, Reservation, Trip
 from travel_planner.storage import load_trip
@@ -252,6 +253,9 @@ def export_pdf(
     max_poi_images_per_day: int = 6,
     paper_size: str = DEFAULT_PAPER_SIZE,
     map_provider: Literal["google", "amap"] = "google",
+    export_root: Path | None = None,
+    cache_root: Path | None = None,
+    web_root: Path | None = None,
 ) -> PdfExportResult:
     """Export the active trip snapshot to a PDF guidebook.
 
@@ -260,10 +264,11 @@ def export_pdf(
     """
 
     trip = load_trip(snapshot_dir)
-    settings = settings or Settings()  # type: ignore[call-arg]
+    attach_connections(trip, snapshot_dir)
+    settings = settings or Settings()
     provider = map_provider
 
-    export_root = OUTPUT_DIR / "pdf"
+    export_root = export_root if export_root is not None else OUTPUT_DIR / "pdf"
     assets_dir = export_root / "assets"
     maps_dir = assets_dir / "maps"
     poi_dir = assets_dir / "poi"
@@ -272,13 +277,16 @@ def export_pdf(
         shutil.rmtree(maps_dir)
     if poi_dir.exists():
         shutil.rmtree(poi_dir)
-    preview_cache = CACHE_DIR / "location_preview.json"
+    preview_cache = (cache_root if cache_root is not None else CACHE_DIR) / "location_preview.json"
     if preview_cache.exists():
         preview_cache.unlink()
     maps_dir.mkdir(parents=True, exist_ok=True)
     poi_dir.mkdir(parents=True, exist_ok=True)
 
     # Pick the right resolver & map key for screenshots.
+    preview_resolver: (
+        LocationPreviewResolver | AmapLocationPreviewResolver | BaiduPanoramaPreviewResolver | None
+    )
     if provider == "amap":
         preview_resolver = (
             BaiduPanoramaPreviewResolver(settings.BAIDU_MAPS_AK)
@@ -355,7 +363,10 @@ def export_pdf(
     }
     render_spec_path.write_text(json.dumps(render_spec, indent=2), encoding="utf-8")
 
-    _run_pdf_renderer(render_spec_path, map_screenshot_key, provider)
+    if web_root is None:
+        _run_pdf_renderer(render_spec_path, map_screenshot_key, provider)
+    else:
+        _run_pdf_renderer(render_spec_path, map_screenshot_key, provider, web_root=web_root)
     return PdfExportResult(pdf_path=pdf_path, html_path=html_path, assets_dir=assets_dir)
 
 
@@ -363,8 +374,10 @@ def _run_pdf_renderer(
     render_spec_path: Path,
     map_key: str,
     provider: Literal["google", "amap"] = "google",
+    *,
+    web_root: Path | None = None,
 ) -> None:
-    script = Path("web") / "scripts" / "render-pdf.mjs"
+    script = (web_root if web_root is not None else Path("web")) / "scripts" / "render-pdf.mjs"
     if not script.exists():
         raise FileNotFoundError(f"PDF renderer script not found: {script}")
     node = shutil.which("node")

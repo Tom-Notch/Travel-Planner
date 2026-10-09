@@ -1,0 +1,506 @@
+"""Explicit, bounded enrichment and immutable draft-to-render artifacts.
+
+The host agent reasons and confirms locations. This service supplies operations:
+provider candidates are evidence, never silent edits; refresh is compare-and-swap;
+build is offline and never changes legacy snapshots or active-plan pointers.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import math
+import os
+import shutil
+import tempfile
+from collections.abc import Callable
+from contextlib import redirect_stderr
+from pathlib import Path
+from typing import Any, Literal
+
+import httpx
+from dotenv import dotenv_values
+from pydantic import BaseModel, Field
+
+from travel_planner.config import Settings, detect_map_provider
+from travel_planner.connections import compute_needed_connections
+from travel_planner.enrichers.amap_directions import fetch_amap_route
+from travel_planner.enrichers.geocode import GeocodeResult, geocode
+from travel_planner.mcp_workflow import (
+    CachedRoute,
+    DraftStore,
+    DraftTrip,
+    PlanView,
+    ProviderStatus,
+    ValidationReport,
+    WorkflowError,
+    _check_explicit_bridges,
+    _geometry_issue,
+    require_id,
+)
+from travel_planner.models import ItemType, Place, TransitMode
+from travel_planner.render.builder import build_static
+from travel_planner.storage import write_trip
+
+Provider = Literal["google", "amap"]
+ProviderChoice = Literal["auto", "google", "amap"]
+RouteFetcher = Callable[
+    [Provider, tuple[float, float], tuple[float, float], TransitMode, Settings], CachedRoute | None
+]
+PlaceResolver = Callable[[str, str, Settings], GeocodeResult | None]
+
+PIPELINE_WORKFLOW: str = """Travel planning workflow
+1. Discover tools and read provider_status and plan_list. Select an explicit plan_id.
+2. Read plan_get, or plan_create with typed metadata; retain the revision.
+3. Clarify dates, destination, travelers, budget, pacing and constraints. The host
+   agent performs reasoning; tools never autonomously book or pay.
+4. Resolve unknown places with place_resolve only if server-owned network access
+   is enabled. A returned top candidate is unconfirmed evidence, not a uniquely
+   resolved place. Check identity with the user or independent evidence before
+   copying coordinates into plan_replace_draft. Never invent routes or prices.
+5. Replace the full draft with plan_replace_draft and expected_revision, preserving
+   untouched fields. Missing routes are permitted in drafts; plan_validate reports them.
+6. Explicitly call routes_refresh with the current expected_revision to request
+   only missing/stale routes. Per-operation provider calls are bounded by server
+   policy. Unsupported modes, absent credentials, failures and limits remain
+   unresolved; buses and ferries never silently become driving routes.
+7. Validate again. plan_build requires a current revision and render_ready draft;
+   it builds offline in an isolated revision artifact without changing source
+   snapshots or active pointers. CLI build/export --plan uses the same readiness gate.
+8. On revision_conflict, reread and reconcile; never blindly retry stale writes.
+Render readiness proves offline structure/geometry only, not opening hours,
+availability, prices, travel-time feasibility or reservations. Build artifacts
+may include estimated travel times. Summarize unresolved assumptions for the user.
+Network tools expose no keys. Network policy is chosen when starting the server,
+not a parameter a host agent can grant itself. No booking/payment/publishing tools.
+"""
+
+
+class PlaceCandidate(BaseModel):
+    lat: float
+    lng: float
+    address: str
+    provider: Provider
+    coordinate_system: Literal["WGS-84"] = "WGS-84"
+    evidence: str = "Provider's top geocode candidate; ambiguity not evaluated."
+    requires_confirmation: bool = True
+
+
+class PlaceResolution(BaseModel):
+    query: str
+    status: Literal["candidate", "unavailable"]
+    candidate: PlaceCandidate | None = None
+    reason: str | None = None
+    provider_calls: int = 0
+    mutated: bool = False
+
+
+class RouteOutcome(BaseModel):
+    route_id: str
+    kind: Literal["item", "connection"]
+    mode: str | None
+    status: Literal["ready", "refreshed", "unavailable", "not_required"]
+    provider: Provider | None = None
+    reason: str | None = None
+
+
+class RefreshResult(BaseModel):
+    plan_id: str
+    revision: str
+    changed: bool
+    provider_calls: int
+    max_provider_calls: int
+    outcomes: list[RouteOutcome] = Field(default_factory=list)
+    validation: ValidationReport
+
+
+class BuildArtifact(BaseModel):
+    plan_id: str
+    revision: str
+    artifact_directory: str
+    snapshot_directory: str
+    output_directory: str
+    index_html: str
+    trip_json: str
+    validation: ValidationReport
+    network_access: bool = False
+    active_plan_changed: bool = False
+
+
+def _fetch_route(
+    provider: Provider,
+    origin: tuple[float, float],
+    destination: tuple[float, float],
+    mode: TransitMode,
+    settings: Settings,
+) -> CachedRoute | None:
+    """No global cache, no implicit settings, and no raw provider errors/logs."""
+    request_mode: str = "walking" if mode == TransitMode.WALKING else "driving"
+    if provider == "amap":
+        # The legacy client logs exception URLs; discard that stream here.
+        with redirect_stderr(io.StringIO()):
+            result: dict[str, Any] | None = fetch_amap_route(
+                settings.AMAP_SERVICE_KEY, origin, destination, request_mode
+            )
+        return CachedRoute.model_validate(result) if result else None
+    params: dict[str, str] = {
+        "origin": f"{origin[0]},{origin[1]}",
+        "destination": f"{destination[0]},{destination[1]}",
+        "mode": request_mode,
+        "key": settings.GOOGLE_MAPS_API_KEY,
+    }
+    if mode == TransitMode.BUS:
+        params.update(mode="transit", transit_mode="bus")
+    response: httpx.Response = httpx.get(
+        "https://maps.googleapis.com/maps/api/directions/json", params=params, timeout=12.0
+    )
+    response.raise_for_status()
+    data: Any = response.json()
+    if data.get("status") != "OK" or not data.get("routes"):
+        return None
+    route: dict[str, Any] = data["routes"][0]
+    legs: list[dict[str, Any]] = route.get("legs") or []
+    if mode == TransitMode.BUS and not any(
+        step.get("transit_details", {}).get("line", {}).get("vehicle", {}).get("type") == "BUS"
+        for leg in legs
+        for step in leg.get("steps", [])
+    ):
+        return None
+    return CachedRoute(
+        polyline=route.get("overview_polyline", {}).get("points", ""),
+        distance_meters=sum(int(leg.get("distance", {}).get("value", 0)) for leg in legs),
+        duration_seconds=sum(int(leg.get("duration", {}).get("value", 0)) for leg in legs),
+    )
+
+
+def _resolve_place(query: str, region_hint: str, settings: Settings) -> GeocodeResult | None:
+    return geocode(query, region_hint=region_hint, settings=settings)
+
+
+class PlanPipeline:
+    """Workspace-bound service with an explicit server-owner network policy."""
+
+    def __init__(
+        self,
+        workspace: Path,
+        *,
+        allow_network: bool = False,
+        max_provider_calls: int = 8,
+        route_fetcher: RouteFetcher | None = None,
+        place_resolver: PlaceResolver | None = None,
+    ) -> None:
+        if not 1 <= max_provider_calls <= 50:
+            raise WorkflowError("invalid_policy: max_provider_calls must be between 1 and 50")
+        self.store: DraftStore = DraftStore(workspace)
+        self.allow_network: bool = allow_network
+        self.max_provider_calls: int = max_provider_calls
+        self._route_fetcher: RouteFetcher = route_fetcher or _fetch_route
+        self._place_resolver: PlaceResolver = place_resolver or _resolve_place
+
+    def settings(self) -> Settings:
+        """Only this workspace's dotenv; shell overrides; never read the CWD."""
+        env_file: Path = self.store._contained(self.store.workspace / ".env")
+        configured: dict[str, str | None] = (
+            dotenv_values(env_file, interpolate=False) if env_file.is_file() else {}
+        )
+        values: dict[str, Any] = {
+            name: os.environ.get(name, configured.get(name)) or field.default
+            for name, field in Settings.model_fields.items()
+        }
+        return Settings(_env_file=None, **values)
+
+    def provider_status(self) -> ProviderStatus:
+        return self.store.provider_status().model_copy(
+            update={
+                "network_access": self.allow_network,
+                "note": (
+                    "Presence only, not authenticated. Network is "
+                    f"{'enabled' if self.allow_network else 'disabled'}; "
+                    f"at most {self.max_provider_calls} provider calls per explicit operation."
+                ),
+            }
+        )
+
+    def _provider(
+        self, choice: ProviderChoice, settings: Settings, destination: str, timezone: str = "UTC"
+    ) -> Provider | None:
+        credentials: dict[Provider, bool] = {
+            "google": bool(settings.GOOGLE_MAPS_API_KEY),
+            "amap": bool(settings.AMAP_SERVICE_KEY),
+        }
+        if choice != "auto":
+            return choice if credentials[choice] else None
+        preferred: Provider = detect_map_provider(destination, timezone)
+        alternate: Provider = "google" if preferred == "amap" else "amap"
+        return next(
+            (provider for provider in (preferred, alternate) if credentials[provider]), None
+        )
+
+    def place_resolve(
+        self, query: str, region_hint: str = "", provider: ProviderChoice = "auto"
+    ) -> PlaceResolution:
+        if not query.strip() or len(query) > 500 or len(region_hint) > 500:
+            raise WorkflowError("invalid_query: provide a nonempty query of at most 500 characters")
+        if not self.allow_network:
+            return PlaceResolution(query=query, status="unavailable", reason="network_disabled")
+        settings: Settings = self.settings()
+        selected: Provider | None = self._provider(provider, settings, region_hint or query)
+        if selected is None:
+            return PlaceResolution(query=query, status="unavailable", reason="credentials_missing")
+        # Bound geocode's fallback loop to exactly one selected provider.
+        chosen_settings: Settings = settings.model_copy(
+            update={
+                "GOOGLE_MAPS_API_KEY": settings.GOOGLE_MAPS_API_KEY if selected == "google" else "",
+                "AMAP_SERVICE_KEY": settings.AMAP_SERVICE_KEY if selected == "amap" else "",
+            }
+        )
+        try:
+            result: GeocodeResult | None = self._place_resolver(query, region_hint, chosen_settings)
+            if result is not None and (
+                math.isfinite(result.lat)
+                and -90 <= result.lat <= 90
+                and math.isfinite(result.lng)
+                and -180 <= result.lng <= 180
+                and result.provider == selected
+            ):
+                return PlaceResolution(
+                    query=query,
+                    status="candidate",
+                    provider_calls=1,
+                    candidate=PlaceCandidate(
+                        lat=result.lat,
+                        lng=result.lng,
+                        address=result.address,
+                        provider=result.provider,
+                    ),
+                )
+        except Exception:  # noqa: BLE001 - provider errors must never expose key-bearing URLs
+            result = None  # Stable output; never include key-bearing request exceptions.
+        return PlaceResolution(
+            query=query, status="unavailable", provider_calls=1, reason="provider_unavailable"
+        )
+
+    def routes_refresh(
+        self, plan_id: str, expected_revision: str, provider: ProviderChoice = "auto"
+    ) -> RefreshResult:
+        current: PlanView = self.store.get(plan_id)
+        if current.revision != expected_revision:
+            raise WorkflowError("revision_conflict: reread and reconcile before refreshing")
+        if not current.validation.structure_valid:
+            raise WorkflowError("invalid_draft: fix structural issues before refreshing routes")
+        draft: DraftTrip = current.draft.model_copy(deep=True)
+        settings: Settings = self.settings()
+        selected: Provider | None = self._provider(
+            provider, settings, draft.metadata.primary_destination, draft.metadata.timezone_default
+        )
+        outcomes: list[RouteOutcome] = []
+        calls: int = 0
+        changed: bool = False
+
+        def refresh(
+            route_id: str,
+            kind: Literal["item", "connection"],
+            mode: TransitMode | None,
+            encoded: str | None,
+            start_id: str | None,
+            end_id: str | None,
+        ) -> CachedRoute | None:
+            nonlocal calls
+            outcome: RouteOutcome = RouteOutcome(
+                route_id=route_id,
+                kind=kind,
+                mode=mode.value if mode else None,
+                status="unavailable",
+                provider=selected,
+            )
+            outcomes.append(outcome)
+            if mode in {TransitMode.FLIGHT, TransitMode.TRAIN, TransitMode.SUBWAY}:
+                outcome.status = "not_required"
+                return None
+            start: Place | None = draft.places.get(start_id) if start_id else None
+            end: Place | None = draft.places.get(end_id) if end_id else None
+            if (
+                start is None
+                or end is None
+                or any(
+                    coordinate is None for coordinate in (start.lat, start.lng, end.lat, end.lng)
+                )
+            ):
+                outcome.reason = "coordinates_missing"
+                return None
+            if start_id == end_id or _geometry_issue(encoded, start, end) is None:
+                outcome.status = "ready"
+                return None
+            if not self.allow_network:
+                outcome.reason = "network_disabled"
+                return None
+            if selected is None:
+                outcome.reason = "credentials_missing"
+                return None
+            allowed_modes: set[TransitMode] = {
+                TransitMode.DRIVING,
+                TransitMode.WALKING,
+                TransitMode.UBER,
+                TransitMode.TAXI,
+            }
+            if selected == "google":
+                allowed_modes.add(TransitMode.BUS)
+            if mode not in allowed_modes:
+                outcome.reason = "unsupported_mode"
+                return None
+            if calls >= self.max_provider_calls:
+                outcome.reason = "provider_call_limit"
+                return None
+            calls += 1
+            try:
+                assert start.lat is not None
+                assert start.lng is not None
+                assert end.lat is not None
+                assert end.lng is not None
+                assert mode is not None
+                route: CachedRoute | None = self._route_fetcher(
+                    selected, (start.lat, start.lng), (end.lat, end.lng), mode, settings
+                )
+                if route is None:
+                    outcome.reason = "provider_unavailable"
+                elif _geometry_issue(route.polyline, start, end) is not None or any(
+                    value is not None and value < 0
+                    for value in (route.duration_seconds, route.distance_meters)
+                ):
+                    outcome.reason = "invalid_provider_geometry"
+                else:
+                    outcome.status = "refreshed"
+                    return route
+            except Exception:  # noqa: BLE001 - provider boundary returns sanitized stable outcomes
+                outcome.reason = "provider_unavailable"
+            return None
+
+        for day in draft.days:
+            for item in day.items:
+                if item.type not in (ItemType.TRANSIT, ItemType.FLIGHT):
+                    continue
+                route: CachedRoute | None = refresh(
+                    item.id,
+                    "item",
+                    TransitMode.FLIGHT if item.type == ItemType.FLIGHT else item.mode,
+                    item.polyline,
+                    item.from_place_id,
+                    item.to_place_id,
+                )
+                if route is not None:
+                    item.polyline = route.polyline
+                    item.distance_meters = route.distance_meters
+                    item.duration_seconds = route.duration_seconds
+                    changed = True
+        days: list[tuple[str, list[dict[str, Any]]]] = [
+            (day.date.isoformat(), [item.model_dump(mode="json") for item in day.items])
+            for day in sorted(draft.days, key=lambda day: day.date)
+        ]
+        _check_explicit_bridges(days, [])
+        places: dict[str, dict[str, Any]] = {
+            pid: place.model_dump(mode="json") for pid, place in draft.places.items()
+        }
+        # Duplicate same-pair connections share a single bounded provider call.
+        visited: set[str] = set()
+        for connection in compute_needed_connections(days, places):
+            if connection.key in visited:
+                continue
+            visited.add(connection.key)
+            cached: CachedRoute | None = draft.route_cache.get(connection.key)
+            route = refresh(
+                connection.key,
+                "connection",
+                TransitMode.DRIVING,
+                cached.polyline if cached else None,
+                connection.from_id,
+                connection.to_id,
+            )
+            if route is not None:
+                draft.route_cache[connection.key] = route
+                changed = True
+        # Provider work happens outside the writer lock. Compare-and-swap prevents
+        # a slow provider response from overwriting a concurrent authoring edit.
+        if changed:
+            current = self.store.replace(plan_id, expected_revision, draft)
+        elif self.store.get(plan_id).revision != expected_revision:
+            raise WorkflowError("revision_conflict: draft changed while refreshing; reread")
+        return RefreshResult(
+            plan_id=plan_id,
+            revision=current.revision,
+            changed=changed,
+            provider_calls=calls,
+            max_provider_calls=self.max_provider_calls,
+            outcomes=outcomes,
+            validation=current.validation,
+        )
+
+    def plan_build(self, plan_id: str, expected_revision: str) -> BuildArtifact:
+        """Publish a complete isolated revision artifact, entirely offline."""
+        require_id(plan_id)
+        with self.store._writer_lock(plan_id):
+            current: PlanView = self.store.get(plan_id)
+            if current.revision != expected_revision:
+                raise WorkflowError("revision_conflict: reread before building")
+            if not current.validation.render_ready:
+                raise WorkflowError(
+                    "not_render_ready: validate and resolve draft issues before build"
+                )
+            base: Path = self.store._contained(
+                self.store.workspace / "plans" / "artifacts" / plan_id
+            )
+            base.mkdir(parents=True, exist_ok=True)
+            fingerprint: str = hashlib.sha256(current.revision.encode()).hexdigest()
+            artifact: Path = self.store._contained(base / fingerprint)
+            if not artifact.exists():
+                temporary: Path = Path(tempfile.mkdtemp(prefix=".artifact-", dir=base))
+                try:
+                    snapshot: Path = temporary / "snapshot"
+                    write_trip(current.draft, snapshot)
+                    (snapshot / "route_cache.json").write_text(
+                        json.dumps(
+                            {
+                                key: value.model_dump(mode="json")
+                                for key, value in current.draft.route_cache.items()
+                            },
+                            indent=2,
+                        ),
+                        encoding="utf-8",
+                    )
+                    web_root: Path = self.store._contained(self.store.workspace / "web")
+                    if (web_root / "dist").exists():
+                        self.store._contained(web_root / "dist")
+                        for entry in (web_root / "dist").rglob("*"):
+                            self.store._contained(entry)
+                    build_static(snapshot, temporary / "output", web_root=web_root)
+                    (temporary / "manifest.json").write_text(
+                        json.dumps(
+                            {
+                                "plan_id": plan_id,
+                                "revision": current.revision,
+                                "validation": current.validation.model_dump(mode="json"),
+                            },
+                            indent=2,
+                        ),
+                        encoding="utf-8",
+                    )
+                    os.replace(temporary, artifact)
+                finally:
+                    if temporary.exists():
+                        shutil.rmtree(temporary)
+            snapshot = self.store._contained(artifact / "snapshot")
+            output: Path = self.store._contained(artifact / "output")
+            index: Path = self.store._contained(output / "index.html")
+            data: Path = self.store._contained(output / "data" / "trip.json")
+            if not index.is_file() or not data.is_file() or not (snapshot / "trip.yaml").is_file():
+                raise WorkflowError("artifact_invalid: existing revision artifact is incomplete")
+            return BuildArtifact(
+                plan_id=plan_id,
+                revision=current.revision,
+                artifact_directory=str(artifact),
+                snapshot_directory=str(snapshot),
+                output_directory=str(output),
+                index_html=str(index),
+                trip_json=str(data),
+                validation=current.validation,
+            )

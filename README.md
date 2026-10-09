@@ -93,6 +93,24 @@ under `plans/snapshots/<name>/`, and `plans/` is gitignored. The tracked
 
 Server mode defaults to `127.0.0.1:8787`.
 
+## MCP tools and agent harness
+
+Install the optional MCP extra inside the conda environment:
+
+```bash
+uv pip install -e '.[dev,mcp]'
+travel-planner-mcp --workspace /absolute/path/to/workspace
+```
+
+The stdio server exposes typed revision-aware draft authoring, validation,
+explicit provider lookup/route refresh, local build artifacts, resources, and a
+workflow prompt. `travel-planner-agent` is the bounded MCP-consuming host with
+offline scripts, explicit model selection, budgets, and private checkpoints.
+Network access is operator opt-in, not an ordinary tool argument.
+
+See [MCP workflows](docs/architecture/mcp-workflows.md) for the 11-768 course
+mapping, tool catalog, synthetic demonstration, and integration boundaries.
+
 ## Snapshots
 
 Multiple plan variants live under `plans/snapshots/`:

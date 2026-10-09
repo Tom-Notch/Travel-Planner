@@ -5,6 +5,21 @@ this repo. **This file IS the canonical source of agent guidance** — the
 optional `.claude/skills/travel-planner/SKILL.md` is gitignored per-machine
 state and (if it exists) just points back here.
 
+## MCP-first workflow
+
+When this project's MCP server is connected, prefer its typed draft tools,
+resources, and workflow prompt over hand-editing YAML or constructing shell
+commands. Use explicit plan IDs, inspect the revision before changing a draft,
+and reconcile revision conflicts instead of overwriting newer state. Validate
+after editing; unresolved routes are draft findings, not a publishable plan.
+Read-only inspection must not trigger provider calls.
+
+See [MCP workflow architecture](docs/architecture/mcp-workflows.md) for the
+course-grounded design, setup, and current integration boundaries. The CLI
+playbook below remains a legacy fallback for capabilities not yet exposed over
+MCP; MCP support alone does not migrate the existing UI/CLI or fix all provider
+middleware. Do not book, pay, or deploy publicly.
+
 ## Source-vs-cache split (KEY PRINCIPLE)
 
 - **Tracked in git:** Python source under `travel_planner/`, frontend source

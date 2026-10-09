@@ -1,6 +1,6 @@
 # Provider Harness & Guaranteed Planning Pipeline — Design
 
-> Status (2026-07): **all phases done.** P1 tool-driven authoring · P2 provider
+> Historical CLI/provider status (2026-07): **all listed phases marked done.** P1 tool-driven authoring · P2 provider
 > registry + unified schemas + adapters · P3 Amap geo provider + registry-backed
 > `guide search` · P4 planning playbook (`docs/planning-playbook.md`) · P5
 > frontend MapRenderer registry. Future providers (美旅通/Duffel/Amadeus, hotels)
@@ -8,6 +8,12 @@
 > This document is the long-term architecture reference. It is written so a
 > _fresh or weak_ agent can pick up any phase and execute it without re-deriving
 > the design. If you change the architecture, update this file first.
+
+> Agent-interface update (2026-10): the historical status is not an end-to-end
+> guarantee for shared provider middleware, draft transactions, unattended
+> orchestration, or MCP. See [MCP workflows](mcp-workflows.md) for the new typed
+> agent boundary and explicit remaining integration work. New MCP reads do not
+> enrich implicitly; draft editing and publishability are distinct states.
 
 ## 0. Guiding principle
 
