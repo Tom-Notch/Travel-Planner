@@ -2,8 +2,11 @@ import { ExternalLink } from "lucide-react";
 
 import { bookingState, bookingTotals, sortReservations } from "@/lib/bookings";
 import { useI18n } from "@/lib/i18n";
+import { optionTable } from "@/lib/options";
 import type { Reservation } from "@/lib/types";
 import { cn } from "@/lib/utils";
+
+import { OptionsTable } from "./OptionsTable";
 
 interface Props {
   reservations: Reservation[];
@@ -80,6 +83,10 @@ export function BookingsPanel({ reservations }: Props) {
                   {line}
                 </p>
               ))}
+              {(() => {
+                const table = optionTable(reservation);
+                return table ? <OptionsTable table={table} /> : null;
+              })()}
               {reservation.booking_url && !booked && (
                 <a
                   href={reservation.booking_url}

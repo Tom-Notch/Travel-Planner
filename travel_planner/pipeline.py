@@ -73,6 +73,10 @@ PIPELINE_WORKFLOW: str = """Travel planning workflow
    start at last night's lodging and end at tonight's (plan_validate reports
    both). plan_anchor_lodging inserts the missing departure/return legs; do not
    pin meals or stops to the lodging place to fake an anchor.
+   Bookings: when trip preferences set min_options_per_booking, every unbooked
+   reservation needs that many distinct priced, convenient options recorded in
+   metadata.options (id, name, price_total, url, ...) plus chosen_option_id;
+   validation blocks build/activation until the comparison is recorded.
 6. Explicitly call routes_refresh with the current expected_revision to request
    only missing/stale routes. Per-operation provider calls are bounded by server
    policy. Unsupported modes, absent credentials, failures and limits remain
