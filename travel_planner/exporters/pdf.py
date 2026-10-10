@@ -23,6 +23,7 @@ from jinja2 import Environment
 
 from travel_planner.config import CACHE_DIR, OUTPUT_DIR, Settings
 from travel_planner.enrichers.amap_directions import wgs84_to_gcj02
+from travel_planner.exporters.option_tables import comparison_context, format_money, option_table
 from travel_planner.models import Day, Item, ItemType, Place, Reservation, Trip
 from travel_planner.storage import load_trip
 from travel_planner.street_view import (
@@ -695,17 +696,28 @@ def _poi_image_context(
     return out
 
 
+def _metadata_text(reservation: Reservation, key: str) -> str | None:
+    """Return a non-empty string stored under ``reservation.metadata[key]``."""
+    value: Any = (reservation.metadata or {}).get(key)
+    return value if isinstance(value, str) and value else None
+
+
 def _reservation_groups(reservations: list[Reservation]) -> list[dict[str, Any]]:
     grouped: dict[str, list[dict[str, Any]]] = {}
     for res in reservations:
+        table = option_table(res)
         grouped.setdefault(res.type.value, []).append(
             {
+                "id": res.id,
                 "title": res.title,
                 "dates": ", ".join(d.isoformat() for d in res.related_day_dates),
                 "cost": _format_money(res.cost_total),
                 "confirmation": res.confirmation_code,
                 "booking_url": res.booking_url,
                 "notes": res.notes,
+                "terms": _metadata_text(res, "terms"),
+                "priced_at": _metadata_text(res, "priced_at"),
+                "comparison": comparison_context(table) if table is not None else None,
             }
         )
     return [
@@ -793,9 +805,7 @@ def _format_duration(seconds: int | None, minutes: int | None = None) -> str:
 
 
 def _format_money(value: float | None) -> str:
-    if value is None:
-        return ""
-    return f"${value:,.0f}" if float(value).is_integer() else f"${value:,.2f}"
+    return format_money(value) if value is not None else ""
 
 
 def _format_cost(total: float | None, per_person: float | None) -> str:
@@ -1019,6 +1029,38 @@ _HTML_TEMPLATE = """<!doctype html>
       padding: 6px 0;
     }
     .right { text-align: right; }
+    .section.flow { break-inside: auto; }
+    .reservation.wide { grid-column: 1 / -1; }
+    .terms { margin-top: 4px; color: #334155; font-size: 11px; }
+    .option-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 6px;
+      font-size: 9px;
+      line-height: 1.3;
+    }
+    .option-table thead { display: table-header-group; }
+    .option-table tr { break-inside: avoid; }
+    .option-table th {
+      color: #64748b;
+      font-weight: 700;
+      text-align: left;
+      border-bottom: 1px solid #cbd5e1;
+      padding: 3px 4px;
+      white-space: nowrap;
+    }
+    .option-table td {
+      border-bottom: 1px solid #e2e8f0;
+      padding: 2px 4px;
+      vertical-align: top;
+    }
+    .option-table .num {
+      text-align: right;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .option-table tr.chosen td { background: #ecfdf5; font-weight: 700; }
+    .appendix h3 { margin-top: 14px; }
     .footer {
       color: #94a3b8;
       font-size: 10px;
@@ -1027,6 +1069,27 @@ _HTML_TEMPLATE = """<!doctype html>
   </style>
 </head>
 <body>
+  {% macro option_rows(comparison, rows) %}
+    <table class="option-table">
+      <thead>
+        <tr>
+          {% for header in comparison.headers %}<th>{{ header }}</th>{% endfor %}
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+          <tr{% if row.chosen %} class="chosen"{% endif %}>
+            {% for cell in row.cells %}
+              <td{% if comparison.numeric[loop.index0] %} class="num"{% endif %}>
+                {%- if loop.first and row.chosen %}✓ {% endif %}{{ cell }}</td>
+            {% endfor %}
+            <td>{% if row.url %}<a href="{{ row.url }}">↗</a>{% endif %}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% endmacro %}
   <section class="cover">
     <div class="label">Travel Planner Guidebook</div>
     <h1>{{ trip.metadata.title }}</h1>
@@ -1052,13 +1115,13 @@ _HTML_TEMPLATE = """<!doctype html>
     {% if trip.notes %}<p class="notes">{{ trip.notes }}</p>{% endif %}
   </section>
 
-  <section class="section">
+  <section class="section flow">
     <h2>Reservations</h2>
     {% for group in reservations %}
       <h3>{{ group.title }}</h3>
       <div class="reservation-grid">
         {% for res in group.entries %}
-          <div class="reservation">
+          <div class="reservation{% if res.comparison %} wide{% endif %}">
             <strong>{{ res.title }}</strong>
             {% if res.dates %}<div class="muted">{{ res.dates }}</div>{% endif %}
             {% if res.confirmation %}<div>Confirmation: {{ res.confirmation }}</div>{% endif %}
@@ -1067,6 +1130,15 @@ _HTML_TEMPLATE = """<!doctype html>
               <div><a href="{{ res.booking_url }}">Booking link</a></div>
             {% endif %}
             {% if res.notes %}<div class="notes">{{ res.notes }}</div>{% endif %}
+            {% if res.terms %}<div class="terms">{{ res.terms }}</div>{% endif %}
+            {% if res.priced_at %}<div class="muted">{{ res.priced_at }}</div>{% endif %}
+            {% if res.comparison %}
+              {{ option_rows(res.comparison, res.comparison.preview) }}
+              <div class="muted">
+                {{ res.comparison.preview|length }} / {{ res.comparison.total }}
+                options shown; the full comparison is in the appendix.
+              </div>
+            {% endif %}
           </div>
         {% endfor %}
       </div>
@@ -1201,6 +1273,27 @@ _HTML_TEMPLATE = """<!doctype html>
       {% endfor %}
     </div>
   </section>
+
+  {% set compared = [] %}
+  {% for group in reservations %}{% for res in group.entries %}
+    {% if res.comparison %}{% set _ = compared.append(res) %}{% endif %}
+  {% endfor %}{% endfor %}
+  {% if compared %}
+    <section class="section flow appendix day" id="option-appendix">
+      <h2>Option Comparisons</h2>
+      <div class="muted">
+        Every priced option recorded for each booking; the pick is first and marked ✓.
+      </div>
+      {% for res in compared %}
+        <h3>{{ res.title }}</h3>
+        <div class="muted">
+          {{ res.comparison.total }} options
+          {%- if res.priced_at %} - {{ res.priced_at }}{% endif %}
+        </div>
+        {{ option_rows(res.comparison, res.comparison.rows) }}
+      {% endfor %}
+    </section>
+  {% endif %}
 
   <div class="footer">
     Generated by Travel Planner.
