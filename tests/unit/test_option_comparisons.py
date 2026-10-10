@@ -121,6 +121,16 @@ def test_unbooked_reservations_need_enough_priced_options() -> None:
         "reservation short: compared 12 priced options; need at least 50 before recommending",
         "reservation unpriced: compared 0 priced options; need at least 50 before recommending",
     ]
+    free: DraftTrip = trip(50, [{"id": "getty", "type": "activity", "title": "Getty"}])
+    assert booking_option_issues(free) == []
+    custom: DraftTrip = trip(
+        50, [{"id": "getty", "type": "activity", "title": "Getty"}]
+    ).model_copy(
+        update={"preferences": {"min_options_per_booking": 2, "min_options_types": ["activity"]}}
+    )
+    assert booking_option_issues(custom) == [
+        "reservation getty: compared 0 priced options; need at least 2 before recommending"
+    ]
     report = validate_draft(draft)
     assert not report.render_ready
     assert report.structure_valid

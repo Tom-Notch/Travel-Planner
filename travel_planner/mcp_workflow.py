@@ -376,6 +376,10 @@ def lodging_anchor_issues(trip: Trip, lodging: dict[date, str]) -> list[str]:
     return readiness
 
 
+# Reservation types that are purchase decisions and need a recorded comparison.
+DEFAULT_OPTION_TYPES: tuple[str, ...] = ("lodging", "rental_car", "flight")
+
+
 def _is_booked(reservation: Reservation) -> bool:
     """Tell whether a reservation is already booked.
 
@@ -423,8 +427,10 @@ def booking_option_issues(trip: Trip) -> list[str]:
     """Report unbooked reservations decided on too few compared options.
 
     Active only when ``trip.preferences["min_options_per_booking"]`` is a
-    positive integer: every unbooked reservation must then carry at least that
-    many distinct priced options in ``metadata.options``.
+    positive integer: every unbooked reservation of a purchase type must then
+    carry at least that many distinct priced options in ``metadata.options``.
+    Purchase types default to lodging, rental cars and flights; a trip may
+    override them with ``preferences["min_options_types"]`` (list of type values).
 
     Args:
         trip (Trip): Trip to check.
@@ -435,10 +441,16 @@ def booking_option_issues(trip: Trip) -> list[str]:
     minimum: Any = trip.preferences.get("min_options_per_booking") if trip.preferences else None
     if isinstance(minimum, bool) or not isinstance(minimum, int) or minimum <= 0:
         return []
+    configured: Any = trip.preferences.get("min_options_types")
+    types: set[str] = (
+        {str(value) for value in configured}
+        if isinstance(configured, list)
+        else set(DEFAULT_OPTION_TYPES)
+    )
     issues: list[str] = []
     reservation: Reservation
     for reservation in trip.reservations:
-        if _is_booked(reservation):
+        if _is_booked(reservation) or reservation.type.value not in types:
             continue
         count: int = priced_option_count(reservation)
         if count < minimum:
