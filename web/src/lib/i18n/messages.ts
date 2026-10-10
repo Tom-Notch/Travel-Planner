@@ -44,6 +44,14 @@ const zh = {
   // Day card
   "day.noItems": "今天还没有安排 —— 让 agent 加点吧。",
   "lodging.tonight": "今晚住",
+  "bookings.title": "预订清单",
+  "bookings.toBook": "待订 {n} 项",
+  "bookings.estimated": "估计 {amount}",
+  "bookings.booked": "已订",
+  "bookings.unbooked": "未订",
+  "bookings.book": "去订",
+  "bookings.note":
+    "价格是查询时页面显示的总价，以结算页为准；停车等另付费用不在内。",
 
   // Transit mode labels
   "transit.walk": "步行",
@@ -147,6 +155,14 @@ const en: Record<MessageKey, string> & {
 
   "day.noItems": "No items yet — ask the agent to add some.",
   "lodging.tonight": "Tonight",
+  "bookings.title": "Bookings",
+  "bookings.toBook": "{n} to book",
+  "bookings.estimated": "est. {amount}",
+  "bookings.booked": "Booked",
+  "bookings.unbooked": "Not booked",
+  "bookings.book": "Book",
+  "bookings.note":
+    "Prices are the totals shown when checked; checkout decides. Parking and other extras are not included.",
 
   "transit.walk": "Walk",
   "transit.drive": "Drive",

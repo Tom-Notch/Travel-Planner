@@ -1,3 +1,4 @@
+import { BookingsPanel } from "./BookingsPanel";
 import { DayCard } from "./DayCard";
 import { useI18n } from "@/lib/i18n";
 import { lodgingForNight } from "@/lib/lodging";
@@ -24,6 +25,7 @@ export function DayList({ trip }: Props) {
           )}
         </p>
       </header>
+      <BookingsPanel reservations={trip.reservations} />
       {trip.days.map((day, i) => (
         <DayCard
           key={day.date}
