@@ -85,7 +85,9 @@ export function BookingsPanel({ reservations }: Props) {
               ))}
               {(() => {
                 const table = optionTable(reservation);
-                return table ? <OptionsTable table={table} /> : null;
+                return table ? (
+                  <OptionsTable table={table} title={reservation.title} />
+                ) : null;
               })()}
               {reservation.booking_url && !booked && (
                 <a
