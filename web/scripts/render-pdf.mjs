@@ -4,6 +4,13 @@ import { pathToFileURL } from "node:url";
 
 import { chromium } from "playwright";
 
+// Map screenshots are embedded in the guide at the A4 content width (~174 mm),
+// so ~1000 px is ~146 dpi. JPEG keeps a Google map near 200 KB instead of the
+// 0.9-1.5 MB a lossless PNG costs, which keeps whole guides small enough to
+// send as chat attachments.
+const MAP_VIEWPORT = { width: 1000, height: 643, deviceScaleFactor: 1 };
+const MAP_JPEG_QUALITY = 72;
+
 function argValue(name) {
   const index = process.argv.indexOf(name);
   if (index < 0 || index + 1 >= process.argv.length) return null;
@@ -433,7 +440,7 @@ async function renderMaps(browser, spec, apiKey) {
   await withMapServer(spec, apiKey, async (origin) => {
     for (const mapSpec of spec.maps) {
       const page = await browser.newPage({
-        viewport: { width: 1400, height: 900, deviceScaleFactor: 1 },
+        viewport: MAP_VIEWPORT,
       });
       // A single flaky/slow map (e.g. free AMAP key) must not abort the whole
       // PDF. Skip that map's screenshot and continue; the itinerary content
@@ -453,7 +460,11 @@ async function renderMaps(browser, spec, apiKey) {
           null,
           { timeout: mapTimeout },
         );
-        await page.locator("#map").screenshot({ path: mapSpec.output_path });
+        const jpeg = /\.jpe?g$/i.test(mapSpec.output_path);
+        await page.locator("#map").screenshot({
+          path: mapSpec.output_path,
+          ...(jpeg ? { type: "jpeg", quality: MAP_JPEG_QUALITY } : {}),
+        });
       } catch (err) {
         console.warn(
           `[render-pdf] skipping map "${mapSpec.id}": ${err?.message || err}`,

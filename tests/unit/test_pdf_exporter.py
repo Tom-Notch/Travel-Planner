@@ -68,7 +68,9 @@ def test_build_map_specs_includes_overview_and_day(tmp_path: Path) -> None:
     assert [s.id for s in specs] == ["overview", "day-2026-05-12"]
     assert len(specs[0].markers) == 2
     assert len(specs[0].paths) == 1
-    assert specs[1].output_path.endswith("day-2026-05-12.png")
+    assert specs[1].output_path.endswith("day-2026-05-12.jpg")
+    static = _build_map_specs(_sample_trip(), tmp_path, suffix=".png")
+    assert [Path(s.output_path).name for s in static] == ["overview.png", "day-2026-05-12.png"]
 
 
 def test_html_context_links_maps_and_poi_images() -> None:
@@ -88,6 +90,7 @@ def test_html_context_links_maps_and_poi_images() -> None:
     assert context["days"][0]["map_image"] == "assets/maps/day.png"
     assert context["days"][0]["entries"][1]["duration"] == "15 min"
     assert context["paper_size"] == "A4"
+    assert "Heiti SC" in context["font_stack"]
     assert context["days"][0]["poi_images"][0]["image"] == "assets/poi/poi.jpg"
 
 

@@ -151,6 +151,7 @@ def test_guidebook_shows_terms_preview_and_full_appendix() -> None:
     assert entry["comparison"]["preview"][0]["chosen"] is True
     assert entry["comparison"]["preview"][0]["cells"][0] == f"Option {count - 1}"
     html = _render_html(context)
+    assert 'font-family: "Helvetica Neue"' in html
     assert "Free cancellation until Oct 10." in html
     assert html.count("Option 14") == 2
     assert html.count("Option 3<") == 2

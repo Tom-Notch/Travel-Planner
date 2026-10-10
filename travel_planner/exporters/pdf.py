@@ -208,6 +208,19 @@ def _render_amap_static_maps(specs: list[MapScreenshotSpec], key: str) -> set[st
     return rendered
 
 
+# Browser-rendered route maps are saved as JPEG: Google map tiles cost
+# 0.9-1.5 MB per map as PNG but ~200 KB as JPEG at the print size.
+MAP_SCREENSHOT_SUFFIX = ".jpg"
+
+# Chromium embeds Apple's system UI fonts (-apple-system, PingFang) as many
+# Type 3 fonts, which bloats the PDF; Helvetica Neue and Heiti SC embed as
+# compact CID TrueType subsets. Later families cover other platforms.
+PDF_FONT_STACK = (
+    '"Helvetica Neue", Helvetica, Arial, "Heiti SC", "Microsoft YaHei", '
+    '"Noto Sans CJK SC", "Noto Sans SC", sans-serif'
+)
+
+
 @dataclass(frozen=True)
 class PdfExportResult:
     pdf_path: Path
@@ -311,13 +324,14 @@ def export_pdf(
     render_spec_path = export_root / f"{slug}-render-spec.json"
     pdf_path.parent.mkdir(parents=True, exist_ok=True)
 
-    map_specs = _build_map_specs(trip, maps_dir)
-
     # Prefer server-side Amap static maps: they render over plain HTTP with no
     # domain whitelist, so they don't break the way a headless browser loading
     # the domain-locked Amap JS key does. Fall back to the JS/Playwright path
     # (Google, or Amap without a service key).
     use_static_amap = provider == "amap" and bool(settings.AMAP_SERVICE_KEY)
+    map_specs = _build_map_specs(
+        trip, maps_dir, suffix=".png" if use_static_amap else MAP_SCREENSHOT_SUFFIX
+    )
     if use_static_amap:
         rendered_map_ids = _render_amap_static_maps(map_specs, settings.AMAP_SERVICE_KEY)
         js_map_specs: list[MapScreenshotSpec] = []
@@ -404,7 +418,15 @@ def _run_pdf_renderer(
         ) from exc
 
 
-def _build_map_specs(trip: Trip, maps_dir: Path) -> list[MapScreenshotSpec]:
+def _build_map_specs(
+    trip: Trip, maps_dir: Path, suffix: str = MAP_SCREENSHOT_SUFFIX
+) -> list[MapScreenshotSpec]:
+    """Plan one route map per day plus a whole-trip overview.
+
+    ``suffix`` picks the image format: browser screenshots are written as
+    ``.jpg`` (much smaller than PNG for map tiles); Amap static maps arrive as
+    PNG bytes and keep ``.png``.
+    """
     specs: list[MapScreenshotSpec] = []
     overview_markers: list[MapMarkerSpec] = []
     overview_paths: list[MapPathSpec] = []
@@ -418,7 +440,7 @@ def _build_map_specs(trip: Trip, maps_dir: Path) -> list[MapScreenshotSpec]:
             MapScreenshotSpec(
                 id=f"day-{day.date.isoformat()}",
                 title=_format_day_heading(day.date),
-                output_path=str((maps_dir / f"day-{day.date.isoformat()}.png").resolve()),
+                output_path=str((maps_dir / f"day-{day.date.isoformat()}{suffix}").resolve()),
                 markers=markers,
                 paths=paths,
             )
@@ -429,7 +451,7 @@ def _build_map_specs(trip: Trip, maps_dir: Path) -> list[MapScreenshotSpec]:
         MapScreenshotSpec(
             id="overview",
             title="Full Trip Route Overview",
-            output_path=str((maps_dir / "overview.png").resolve()),
+            output_path=str((maps_dir / f"overview{suffix}").resolve()),
             markers=overview_markers,
             paths=overview_paths,
         ),
@@ -622,6 +644,7 @@ def _build_html_context(
         "place_directory": _place_directory(trip, preview_resolver, provider=provider),
         "budget_total": _format_money(trip.budget.total_ceiling_usd),
         "generated_at": date.today().isoformat(),
+        "font_stack": PDF_FONT_STACK,
     }
 
 
@@ -902,7 +925,7 @@ _HTML_TEMPLATE = """<!doctype html>
     body {
       margin: 0;
       color: #172033;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: {{ font_stack|safe }};
       font-size: 13px;
       line-height: 1.45;
       background: #ffffff;
