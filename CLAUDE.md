@@ -29,14 +29,14 @@ middleware. Do not book, pay, or deploy publicly.
 - **`plans/.gitkeep`** exists only so the directory survives clean clones; the
   rest is local cache.
 
-## When the user says "plan my trip" / "find me an itinerary" / "Hawaii"
+## When the user says "plan my trip" / "find me an itinerary"
 
 Activate the `.claude/skills/travel-planner` skill. It walks them through:
 
 1. `cp .env.example .env` if needed; ask which keys they have.
 1. If `plans/current.yaml` doesn't point at an existing snapshot → 5-question
-   setup, OR offer `travel-planner snapshot load sample-plan-A` if any
-   snapshot exists.
+   setup, OR offer `travel-planner snapshot load <name>` if any snapshot
+   exists.
 1. If active trip exists → start the server and open the UI.
 
 ## Python environment
@@ -81,7 +81,7 @@ travel-planner version
 
 ## Orchestration playbook (the agent's job)
 
-When the user says _"plan my trip"_ / _"add Hanauma Bay to day 2"_ / _"what's the gap on day 4"_:
+When the user says _"plan my trip"_ / _"add a museum to day 2"_ / _"what's the gap on day 4"_:
 
 ### Setup phase (skip if already done)
 
@@ -90,11 +90,9 @@ When the user says _"plan my trip"_ / _"add Hanauma Bay to day 2"_ / _"what's th
    `GOOGLE_MAPS_API_KEY` is the most-impactful single key (unlocks places,
    directions, distance matrix, weather, Street View).
 
-1. If no snapshot exists yet (`plans/snapshots/` is empty):
-
-   - Offer to migrate from a sibling archived-trip repo if it exists.
-   - Otherwise run `travel-planner init` and ask the 5 questions: title,
-     start_date, end_date, primary_destination, headcount.
+1. If no snapshot exists yet (`plans/snapshots/` is empty): run
+   `travel-planner init` and ask the 5 questions: title, start_date,
+   end_date, primary_destination, headcount.
 
 1. If a snapshot exists but no `plans/current.yaml`: prompt user to pick one
    via `travel-planner snapshot load <name>`.

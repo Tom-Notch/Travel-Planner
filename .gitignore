@@ -567,7 +567,7 @@ config.yaml
 .env
 
 # Trip data cache — never committed. Cloned repo starts empty;
-# user runs `travel-planner snapshot load <name>` or `migrate hawaii`.
+# user runs `travel-planner init` or `travel-planner snapshot load <name>`.
 plans/
 !plans/.gitkeep
 

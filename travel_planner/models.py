@@ -194,9 +194,9 @@ class DayPacing(StrEnum):
 
 class Day(BaseModel):
     date: date
-    title: str | None = None  # e.g., "Pearl Harbor + Luau"
+    title: str | None = None  # e.g., "Old town + harbor"
     title_en: str | None = None
-    base: str | None = None  # e.g., "Waikiki", "Kona"
+    base: str | None = None  # e.g., "Old town", "Airport hotel"
     base_en: str | None = None
     primary_timezone: str = "Pacific/Honolulu"  # the day's dominant TZ
     pacing: DayPacing | None = None  # None = inherit trip default

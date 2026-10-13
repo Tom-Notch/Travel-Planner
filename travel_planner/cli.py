@@ -43,7 +43,6 @@ def _load_legacy_dotenv() -> None:
 
 app = typer.Typer(name="travel-planner", help="Locally-run trip planner.")
 snapshot_app = typer.Typer(help="Manage trip plan snapshots.")
-migrate_app = typer.Typer(help="One-shot migrations from sibling repos.")
 export_app = typer.Typer(help="Export guidebooks and shareable artifacts.")
 flights_app = typer.Typer(help="Search and cache flight prices.")
 xhs_app = typer.Typer(help="Research Xiaohongshu/RedNote notes via Apify.")
@@ -54,7 +53,6 @@ day_app = typer.Typer(help="Add days to the active plan.")
 item_app = typer.Typer(help="Add itinerary items to a day.")
 guide_app = typer.Typer(help="Search travel guides via the best available provider.")
 app.add_typer(snapshot_app, name="snapshot")
-app.add_typer(migrate_app, name="migrate")
 app.add_typer(export_app, name="export")
 app.add_typer(flights_app, name="flights")
 app.add_typer(xhs_app, name="xhs")
@@ -138,11 +136,11 @@ def init(
         if not typer.confirm(f"{snapshot_dir} exists. Overwrite?", default=False):
             raise typer.Abort
 
-    title = typer.prompt("Trip title (e.g. 'Sample Family Trip')", default="My Trip")
+    title = typer.prompt("Trip title (e.g. 'Kyoto Weekend')", default="My Trip")
     start_str = typer.prompt("Start date (YYYY-MM-DD)")
     end_str = typer.prompt("End date (YYYY-MM-DD)")
-    primary_destination = typer.prompt("Primary destination (e.g. 'Honolulu, HI')")
-    timezone = typer.prompt("Timezone (IANA, e.g. 'Pacific/Honolulu')", default="UTC")
+    primary_destination = typer.prompt("Primary destination (e.g. 'Kyoto, Japan')")
+    timezone = typer.prompt("Timezone (IANA, e.g. 'Asia/Tokyo')", default="UTC")
     headcount = int(typer.prompt("How many people?", default="1"))
 
     start = date.fromisoformat(start_str)
@@ -848,30 +846,6 @@ def snapshot_diff(
         sign = "+" if delta > 0 else ""
         table.add_row(label, str(va), str(vb), f"{sign}{delta}" if delta else "—")
     console.print(table)
-
-
-@migrate_app.command("hawaii")
-def migrate_hawaii(
-    activate: str = typer.Option(
-        "sample-plan-A",
-        "--activate",
-        help="Snapshot name to set as active after migration.",
-    ),
-) -> None:
-    """Migrate Plan A and Plan B from a sibling archived-trip repo.
-
-    Writes structured YAML under plans/snapshots/sample-plan-{A,B}/ and
-    sets the active snapshot to whatever --activate names.
-    """
-    from travel_planner.importers.hawaii_plan import migrate_all
-    from travel_planner.storage import set_current_snapshot
-
-    names = migrate_all(PLANS_ROOT)
-    for n in names:
-        console.print(f"[green]✓[/] migrated {n} → plans/snapshots/{n}/")
-    if activate in names:
-        set_current_snapshot(PLANS_ROOT, activate)
-        console.print(f"[green]✓[/] active snapshot is now [bold]{activate}[/]")
 
 
 @export_app.command("pdf")
