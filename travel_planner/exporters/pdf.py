@@ -23,6 +23,7 @@ from jinja2 import Environment
 
 from travel_planner.config import CACHE_DIR, OUTPUT_DIR, Settings
 from travel_planner.enrichers.amap_directions import wgs84_to_gcj02
+from travel_planner.exporters.option_tables import comparison_context, format_money, option_table
 from travel_planner.models import Day, Item, ItemType, Place, Reservation, Trip
 from travel_planner.storage import load_trip
 from travel_planner.street_view import (
@@ -207,6 +208,19 @@ def _render_amap_static_maps(specs: list[MapScreenshotSpec], key: str) -> set[st
     return rendered
 
 
+# Browser-rendered route maps are saved as JPEG: Google map tiles cost
+# 0.9-1.5 MB per map as PNG but ~200 KB as JPEG at the print size.
+MAP_SCREENSHOT_SUFFIX = ".jpg"
+
+# Chromium embeds Apple's system UI fonts (-apple-system, PingFang) as many
+# Type 3 fonts, which bloats the PDF; Helvetica Neue and Heiti SC embed as
+# compact CID TrueType subsets. Later families cover other platforms.
+PDF_FONT_STACK = (
+    '"Helvetica Neue", Helvetica, Arial, "Heiti SC", "Microsoft YaHei", '
+    '"Noto Sans CJK SC", "Noto Sans SC", sans-serif'
+)
+
+
 @dataclass(frozen=True)
 class PdfExportResult:
     pdf_path: Path
@@ -310,13 +324,14 @@ def export_pdf(
     render_spec_path = export_root / f"{slug}-render-spec.json"
     pdf_path.parent.mkdir(parents=True, exist_ok=True)
 
-    map_specs = _build_map_specs(trip, maps_dir)
-
     # Prefer server-side Amap static maps: they render over plain HTTP with no
     # domain whitelist, so they don't break the way a headless browser loading
     # the domain-locked Amap JS key does. Fall back to the JS/Playwright path
     # (Google, or Amap without a service key).
     use_static_amap = provider == "amap" and bool(settings.AMAP_SERVICE_KEY)
+    map_specs = _build_map_specs(
+        trip, maps_dir, suffix=".png" if use_static_amap else MAP_SCREENSHOT_SUFFIX
+    )
     if use_static_amap:
         rendered_map_ids = _render_amap_static_maps(map_specs, settings.AMAP_SERVICE_KEY)
         js_map_specs: list[MapScreenshotSpec] = []
@@ -403,7 +418,15 @@ def _run_pdf_renderer(
         ) from exc
 
 
-def _build_map_specs(trip: Trip, maps_dir: Path) -> list[MapScreenshotSpec]:
+def _build_map_specs(
+    trip: Trip, maps_dir: Path, suffix: str = MAP_SCREENSHOT_SUFFIX
+) -> list[MapScreenshotSpec]:
+    """Plan one route map per day plus a whole-trip overview.
+
+    ``suffix`` picks the image format: browser screenshots are written as
+    ``.jpg`` (much smaller than PNG for map tiles); Amap static maps arrive as
+    PNG bytes and keep ``.png``.
+    """
     specs: list[MapScreenshotSpec] = []
     overview_markers: list[MapMarkerSpec] = []
     overview_paths: list[MapPathSpec] = []
@@ -417,7 +440,7 @@ def _build_map_specs(trip: Trip, maps_dir: Path) -> list[MapScreenshotSpec]:
             MapScreenshotSpec(
                 id=f"day-{day.date.isoformat()}",
                 title=_format_day_heading(day.date),
-                output_path=str((maps_dir / f"day-{day.date.isoformat()}.png").resolve()),
+                output_path=str((maps_dir / f"day-{day.date.isoformat()}{suffix}").resolve()),
                 markers=markers,
                 paths=paths,
             )
@@ -428,7 +451,7 @@ def _build_map_specs(trip: Trip, maps_dir: Path) -> list[MapScreenshotSpec]:
         MapScreenshotSpec(
             id="overview",
             title="Full Trip Route Overview",
-            output_path=str((maps_dir / "overview.png").resolve()),
+            output_path=str((maps_dir / f"overview{suffix}").resolve()),
             markers=overview_markers,
             paths=overview_paths,
         ),
@@ -621,6 +644,7 @@ def _build_html_context(
         "place_directory": _place_directory(trip, preview_resolver, provider=provider),
         "budget_total": _format_money(trip.budget.total_ceiling_usd),
         "generated_at": date.today().isoformat(),
+        "font_stack": PDF_FONT_STACK,
     }
 
 
@@ -695,17 +719,28 @@ def _poi_image_context(
     return out
 
 
+def _metadata_text(reservation: Reservation, key: str) -> str | None:
+    """Return a non-empty string stored under ``reservation.metadata[key]``."""
+    value: Any = (reservation.metadata or {}).get(key)
+    return value if isinstance(value, str) and value else None
+
+
 def _reservation_groups(reservations: list[Reservation]) -> list[dict[str, Any]]:
     grouped: dict[str, list[dict[str, Any]]] = {}
     for res in reservations:
+        table = option_table(res)
         grouped.setdefault(res.type.value, []).append(
             {
+                "id": res.id,
                 "title": res.title,
                 "dates": ", ".join(d.isoformat() for d in res.related_day_dates),
                 "cost": _format_money(res.cost_total),
                 "confirmation": res.confirmation_code,
                 "booking_url": res.booking_url,
                 "notes": res.notes,
+                "terms": _metadata_text(res, "terms"),
+                "priced_at": _metadata_text(res, "priced_at"),
+                "comparison": comparison_context(table) if table is not None else None,
             }
         )
     return [
@@ -793,9 +828,7 @@ def _format_duration(seconds: int | None, minutes: int | None = None) -> str:
 
 
 def _format_money(value: float | None) -> str:
-    if value is None:
-        return ""
-    return f"${value:,.0f}" if float(value).is_integer() else f"${value:,.2f}"
+    return format_money(value) if value is not None else ""
 
 
 def _format_cost(total: float | None, per_person: float | None) -> str:
@@ -892,7 +925,7 @@ _HTML_TEMPLATE = """<!doctype html>
     body {
       margin: 0;
       color: #172033;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: {{ font_stack|safe }};
       font-size: 13px;
       line-height: 1.45;
       background: #ffffff;
@@ -1019,6 +1052,38 @@ _HTML_TEMPLATE = """<!doctype html>
       padding: 6px 0;
     }
     .right { text-align: right; }
+    .section.flow { break-inside: auto; }
+    .reservation.wide { grid-column: 1 / -1; }
+    .terms { margin-top: 4px; color: #334155; font-size: 11px; }
+    .option-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 6px;
+      font-size: 9px;
+      line-height: 1.3;
+    }
+    .option-table thead { display: table-header-group; }
+    .option-table tr { break-inside: avoid; }
+    .option-table th {
+      color: #64748b;
+      font-weight: 700;
+      text-align: left;
+      border-bottom: 1px solid #cbd5e1;
+      padding: 3px 4px;
+      white-space: nowrap;
+    }
+    .option-table td {
+      border-bottom: 1px solid #e2e8f0;
+      padding: 2px 4px;
+      vertical-align: top;
+    }
+    .option-table .num {
+      text-align: right;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .option-table tr.chosen td { background: #ecfdf5; font-weight: 700; }
+    .appendix h3 { margin-top: 14px; }
     .footer {
       color: #94a3b8;
       font-size: 10px;
@@ -1027,6 +1092,27 @@ _HTML_TEMPLATE = """<!doctype html>
   </style>
 </head>
 <body>
+  {% macro option_rows(comparison, rows) %}
+    <table class="option-table">
+      <thead>
+        <tr>
+          {% for header in comparison.headers %}<th>{{ header }}</th>{% endfor %}
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+          <tr{% if row.chosen %} class="chosen"{% endif %}>
+            {% for cell in row.cells %}
+              <td{% if comparison.numeric[loop.index0] %} class="num"{% endif %}>
+                {%- if loop.first and row.chosen %}✓ {% endif %}{{ cell }}</td>
+            {% endfor %}
+            <td>{% if row.url %}<a href="{{ row.url }}">↗</a>{% endif %}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% endmacro %}
   <section class="cover">
     <div class="label">Travel Planner Guidebook</div>
     <h1>{{ trip.metadata.title }}</h1>
@@ -1052,13 +1138,13 @@ _HTML_TEMPLATE = """<!doctype html>
     {% if trip.notes %}<p class="notes">{{ trip.notes }}</p>{% endif %}
   </section>
 
-  <section class="section">
+  <section class="section flow">
     <h2>Reservations</h2>
     {% for group in reservations %}
       <h3>{{ group.title }}</h3>
       <div class="reservation-grid">
         {% for res in group.entries %}
-          <div class="reservation">
+          <div class="reservation{% if res.comparison %} wide{% endif %}">
             <strong>{{ res.title }}</strong>
             {% if res.dates %}<div class="muted">{{ res.dates }}</div>{% endif %}
             {% if res.confirmation %}<div>Confirmation: {{ res.confirmation }}</div>{% endif %}
@@ -1067,6 +1153,15 @@ _HTML_TEMPLATE = """<!doctype html>
               <div><a href="{{ res.booking_url }}">Booking link</a></div>
             {% endif %}
             {% if res.notes %}<div class="notes">{{ res.notes }}</div>{% endif %}
+            {% if res.terms %}<div class="terms">{{ res.terms }}</div>{% endif %}
+            {% if res.priced_at %}<div class="muted">{{ res.priced_at }}</div>{% endif %}
+            {% if res.comparison %}
+              {{ option_rows(res.comparison, res.comparison.preview) }}
+              <div class="muted">
+                {{ res.comparison.preview|length }} / {{ res.comparison.total }}
+                options shown; the full comparison is in the appendix.
+              </div>
+            {% endif %}
           </div>
         {% endfor %}
       </div>
@@ -1201,6 +1296,27 @@ _HTML_TEMPLATE = """<!doctype html>
       {% endfor %}
     </div>
   </section>
+
+  {% set compared = [] %}
+  {% for group in reservations %}{% for res in group.entries %}
+    {% if res.comparison %}{% set _ = compared.append(res) %}{% endif %}
+  {% endfor %}{% endfor %}
+  {% if compared %}
+    <section class="section flow appendix day" id="option-appendix">
+      <h2>Option Comparisons</h2>
+      <div class="muted">
+        Every priced option recorded for each booking; the pick is first and marked ✓.
+      </div>
+      {% for res in compared %}
+        <h3>{{ res.title }}</h3>
+        <div class="muted">
+          {{ res.comparison.total }} options
+          {%- if res.priced_at %} - {{ res.priced_at }}{% endif %}
+        </div>
+        {{ option_rows(res.comparison, res.comparison.rows) }}
+      {% endfor %}
+    </section>
+  {% endif %}
 
   <div class="footer">
     Generated by Travel Planner.

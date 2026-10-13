@@ -58,6 +58,12 @@ Notability copies and annotations are not included in this repository.
   ~1.2 km straight-line, otherwise the chosen mode); routes come from the next
   `routes_refresh`. Meals or stops must not be pinned to the lodging place to
   fake an anchor.
+- Bookings are decided on recorded comparisons. When the trip's preferences set
+  `min_options_per_booking`, every unbooked reservation needs at least that many
+  distinct priced options in `metadata.options` (each with `id`, `name`,
+  `price_total`, `url`, plus fields such as walking minutes or flight times) and a
+  `chosen_option_id`; otherwise validation reports a readiness issue. The web UI
+  renders these as a sortable comparison table under each booking.
 - Activation is the only operation that changes what the local UI shows.
   `plan_activate` builds (or reuses) the revision artifact offline, copies its
   snapshot into `plans/snapshots/<snapshot_name>` with a rename swap, marks the

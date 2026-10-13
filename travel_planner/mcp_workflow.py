@@ -376,6 +376,91 @@ def lodging_anchor_issues(trip: Trip, lodging: dict[date, str]) -> list[str]:
     return readiness
 
 
+# Reservation types that are purchase decisions and need a recorded comparison.
+DEFAULT_OPTION_TYPES: tuple[str, ...] = ("lodging", "rental_car", "flight")
+
+
+def _is_booked(reservation: Reservation) -> bool:
+    """Tell whether a reservation is already booked.
+
+    Args:
+        reservation (Reservation): Reservation to inspect.
+
+    Returns:
+        bool: True with a confirmation code or ``metadata.booking_state == "booked"``.
+    """
+    return (
+        bool(reservation.confirmation_code) or reservation.metadata.get("booking_state") == "booked"
+    )
+
+
+def priced_option_count(reservation: Reservation) -> int:
+    """Count the distinct priced options recorded on a reservation.
+
+    Options live in ``metadata.options`` as objects with an ``id`` and a numeric
+    ``price_total``; duplicates by id count once.
+
+    Args:
+        reservation (Reservation): Reservation to inspect.
+
+    Returns:
+        int: Number of distinct options with a finite price.
+    """
+    options: Any = reservation.metadata.get("options")
+    if not isinstance(options, list):
+        return 0
+    ids: set[str] = set()
+    option: Any
+    for option in options:
+        if not isinstance(option, dict):
+            continue
+        option_id: Any = option.get("id")
+        price: Any = option.get("price_total")
+        if option_id is None or isinstance(price, bool) or not isinstance(price, int | float):
+            continue
+        if math.isfinite(float(price)):
+            ids.add(str(option_id))
+    return len(ids)
+
+
+def booking_option_issues(trip: Trip) -> list[str]:
+    """Report unbooked reservations decided on too few compared options.
+
+    Active only when ``trip.preferences["min_options_per_booking"]`` is a
+    positive integer: every unbooked reservation of a purchase type must then
+    carry at least that many distinct priced options in ``metadata.options``.
+    Purchase types default to lodging, rental cars and flights; a trip may
+    override them with ``preferences["min_options_types"]`` (list of type values).
+
+    Args:
+        trip (Trip): Trip to check.
+
+    Returns:
+        list[str]: Readiness issues; empty when the preference is unset or met.
+    """
+    minimum: Any = trip.preferences.get("min_options_per_booking") if trip.preferences else None
+    if isinstance(minimum, bool) or not isinstance(minimum, int) or minimum <= 0:
+        return []
+    configured: Any = trip.preferences.get("min_options_types")
+    types: set[str] = (
+        {str(value) for value in configured}
+        if isinstance(configured, list)
+        else set(DEFAULT_OPTION_TYPES)
+    )
+    issues: list[str] = []
+    reservation: Reservation
+    for reservation in trip.reservations:
+        if _is_booked(reservation) or reservation.type.value not in types:
+            continue
+        count: int = priced_option_count(reservation)
+        if count < minimum:
+            issues.append(
+                f"reservation {reservation.id}: compared {count} priced options; "
+                f"need at least {minimum} before recommending"
+            )
+    return issues
+
+
 def _unique_item_id(base_id: str, taken: set[str]) -> str:
     """Return ``base_id`` or the first free ``base_id-N`` variant.
 
@@ -636,6 +721,7 @@ def validate_draft(draft: DraftTrip) -> ValidationReport:
     issues.extend(lodging_issues)
     readiness.extend(lodging_readiness)
     readiness.extend(lodging_anchor_issues(draft, lodging))
+    readiness.extend(booking_option_issues(draft))
     if not draft.days:
         readiness.append("itinerary has no days yet")
     days_payload: list[tuple[str, list[dict[str, Any]]]] = [
