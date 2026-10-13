@@ -88,10 +88,65 @@ under `plans/snapshots/<name>/`, and `plans/` is gitignored. The tracked
 | Mode                       | Command                       | Use case                                                                          |
 | -------------------------- | ----------------------------- | --------------------------------------------------------------------------------- |
 | **Static build** (default) | `travel-planner build --open` | One-shot output in `plans/output/`, suitable for offline review or sharing.       |
-| **Server**                 | `travel-planner serve --open` | FastAPI sidecar with local editing, websocket map sync, and browser refresh.      |
+| **Server**                 | `travel-planner serve --open` | FastAPI backend plus the built UI; open tabs pick up plan edits on their own.     |
 | **Frontend dev**           | `cd web && npm run dev`       | Astro/Vite development server for UI iteration against the local backend or data. |
 
-Server mode defaults to `127.0.0.1:8787`.
+Server mode defaults to `127.0.0.1:8787` (`TRAVEL_PLANNER_HOST` /
+`TRAVEL_PLANNER_PORT`); override per run with `--host` and `--port`. It
+restarts on source edits unless started with `--no-reload`.
+
+### Live refresh
+
+The backend announces plan changes over Server-Sent Events, so an open UI can
+refetch the trip in the background instead of needing a manual reload:
+
+| Endpoint                 | Returns                                                                     |
+| ------------------------ | --------------------------------------------------------------------------- |
+| `GET /api/events`        | `event: revision` with `{"revision", "snapshot"}` on connect and per change |
+| `GET /api/trip/revision` | the same `{"revision", "snapshot"}` payload, for polling clients            |
+| `GET /api/trip`          | the trip, with the `revision` and `snapshot` it was read at                 |
+
+The revision is a content hash of the active snapshot directory (plus the
+snapshot name), so touching a file or rewriting identical bytes never counts as
+a change, while switching snapshots always does. A burst of multi-file writes
+is announced once, after the files have been quiet for 0.4 s.
+
+## Tailnet access (identity gate)
+
+To open the planner from another computer over Tailscale, run a second,
+loopback-only instance with an identity allowlist and publish it with
+`tailscale serve` (tailnet-only HTTPS):
+
+```bash
+travel-planner serve --host 127.0.0.1 --port 8788 --no-reload \
+  --allowed-tailscale-login you@example.com
+tailscale serve --bg --https=8443 http://127.0.0.1:8788
+```
+
+`tailscale serve` drops client-supplied `Tailscale-User-*` headers and sets
+`Tailscale-User-Login` only for requests from user-owned devices; tagged
+devices (shared robots, servers) never carry it. With an allowlist configured,
+every request (API, UI files and the event stream) that lacks exactly one
+allowlisted login gets a plain-text `403`. Before binding, `serve` self-tests
+the gate in-process and refuses to start if it does not enforce, or if the bind
+address is not loopback.
+
+- Never publish this instance with `tailscale funnel`, and never bind it to
+  `0.0.0.0`, a LAN address or the tailnet IP: the header is only trustworthy
+  while `tailscale serve` is the sole way in.
+- `--allowed-tailscale-login` is repeatable and replaces
+  `TRAVEL_PLANNER_ALLOWED_TAILSCALE_LOGINS` (comma-separated). Logins compare
+  case-insensitively. Set the variable per process, not in the shared `.env`,
+  or the plain local instance starts answering `403` too.
+- The gate protects only the instance it runs in. An ungated server bound to
+  `0.0.0.0` is still reachable on the tailnet interface by any device your
+  tailnet policy lets through, so keep the ungated instance on loopback (or
+  LAN-only) when tagged devices share the tailnet.
+- `/api/maps-key` hands browser map keys to allowlisted viewers; add the
+  `https://<machine>.<tailnet>.ts.net:<port>` origin to the keys' referrer or
+  domain allowlists.
+- Use `--no-reload` for long-running instances so a later checkout cannot
+  hot-swap different code into the running server.
 
 ## MCP tools and agent harness
 

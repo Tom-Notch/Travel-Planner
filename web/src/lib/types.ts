@@ -218,11 +218,28 @@ export interface TripBundle {
   trip: Trip;
   legs: Record<string, Leg[]>; // keyed by day date
   gaps: GapWarning[];
+  /**
+   * Content revision hashed before the server read this payload, so the data is
+   * never older than it. Absent from older backends.
+   */
+  revision?: string;
+  /** Active snapshot name; null for the legacy `plans/active/` directory. */
+  snapshot?: string | null;
 }
 
 export interface SnapshotsResponse {
   snapshots: string[];
   active: string | null;
+}
+
+/**
+ * Content revision of the active plan (`GET /api/trip/revision` and the
+ * `revision` events of `GET /api/events`). Equal revisions mean equal plan data.
+ */
+export interface PlanRevision {
+  revision: string;
+  /** Active snapshot name; null for the legacy `plans/active/` directory. */
+  snapshot: string | null;
 }
 
 export interface MapsKeyResponse {

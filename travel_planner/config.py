@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
+from typing import Final, Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from travel_planner.identity_gate import parse_login_allowlist
+
+# Environment variable holding the tailnet identity allowlist (comma-separated).
+ALLOWED_TAILSCALE_LOGINS_ENV: Final[str] = "TRAVEL_PLANNER_ALLOWED_TAILSCALE_LOGINS"
 
 _CHINA_KEYWORDS = frozenset(
     [
@@ -114,6 +119,21 @@ class Settings(BaseSettings):
     # Server
     TRAVEL_PLANNER_HOST: str = "127.0.0.1"
     TRAVEL_PLANNER_PORT: int = 8787
+    # Comma-separated Tailscale logins allowed through the tailnet identity gate.
+    # Empty (the default) disables the gate. Set it per process (or pass
+    # `serve --allowed-tailscale-login`), not in a shared .env, or a plain
+    # loopback instance will start rejecting header-less local requests.
+    TRAVEL_PLANNER_ALLOWED_TAILSCALE_LOGINS: str = ""
+
+    @property
+    def allowed_tailscale_logins(self) -> frozenset[str]:
+        """Return the normalized tailnet identity allowlist.
+
+        Returns:
+            frozenset[str]: Lower-cased, whitespace-trimmed logins; empty when
+            the gate is disabled.
+        """
+        return parse_login_allowlist(self.TRAVEL_PLANNER_ALLOWED_TAILSCALE_LOGINS)
 
     @property
     def has_maps_key(self) -> bool:

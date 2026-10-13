@@ -54,7 +54,7 @@ uv pip install -e '.[dev]'
 ```bash
 travel-planner init                          # 5-question new trip
 travel-planner build [--open]                # static HTML build to plans/output/
-travel-planner serve [--open]                # FastAPI at localhost:8787
+travel-planner serve [--open]                # FastAPI at localhost:8787 (--host/--port/--no-reload)
 travel-planner snapshot save <name>          # snapshot active state
 travel-planner snapshot load <name>          # switch active to snapshot
 travel-planner snapshot list                 # list snapshots
@@ -66,7 +66,7 @@ travel-planner version
 ## Hooks (live in `.claude/settings.json`)
 
 - **PostToolUse on Edit/Write of `plans/snapshots/**/_.yaml,_.md`\*\*: recompute
-  travel times, regenerate static build artifacts, broadcast over WebSocket.
+  travel times, regenerate static build artifacts (open UIs refresh via SSE).
 - **Stop**: print session diff summary ("added 3 places to day 2; day 4 still
   has 2.5h gap 14:00-16:30").
 

@@ -234,9 +234,7 @@ def test_provider_revision_conflict_preserves_concurrent_edit(workspace: Path) -
         pipeline.plan_build("trip", view.revision)
 
 
-@pytest.mark.parametrize(
-    ("mode", "provider"), [("ferry", "google"), ("shuttle", "google"), ("bus", "amap")]
-)
+@pytest.mark.parametrize(("mode", "provider"), [("ferry", "google"), ("bus", "amap")])
 def test_unsupported_modes_are_not_rewritten(
     workspace: Path,
     mode: str,
@@ -515,7 +513,9 @@ async def test_real_stdio_pipeline_offline_policy_and_isolated_build(tmp_path: P
     )
     async with Client(parameters) as client:
         tools: dict[str, Any] = {tool.name: tool for tool in (await client.list_tools()).tools}
-        assert {"place_resolve", "routes_refresh", "plan_build"}.issubset(tools)
+        assert {"place_resolve", "routes_refresh", "plan_build", "plan_activate"}.issubset(tools)
+        assert tools["plan_activate"].annotations.idempotent_hint
+        assert not tools["plan_activate"].annotations.open_world_hint
         assert tools["place_resolve"].annotations.open_world_hint
         assert tools["place_resolve"].annotations.read_only_hint
         assert tools["plan_build"].annotations.idempotent_hint

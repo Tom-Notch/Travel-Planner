@@ -28,6 +28,7 @@ from travel_planner.mcp_workflow import (
 from travel_planner.models import TripMetadata
 from travel_planner.pipeline import (
     PIPELINE_WORKFLOW,
+    ActivationResult,
     BuildArtifact,
     PlaceResolution,
     PlanPipeline,
@@ -65,7 +66,10 @@ def _expected_errors(error_type: type[MCPServerError]) -> Iterator[None]:
 def build_server(
     workspace: Path, *, allow_network: bool = False, max_provider_calls: int = 8
 ) -> MCPServer[None]:
-    """Bind tools to one explicit local workspace without activating a snapshot."""
+    """Bind tools to one explicit local workspace.
+
+    Only the explicit ``plan_activate`` tool changes the UI's active snapshot.
+    """
     pipeline: PlanPipeline = PlanPipeline(
         workspace, allow_network=allow_network, max_provider_calls=max_provider_calls
     )
@@ -86,6 +90,9 @@ def build_server(
         read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True
     )
     artifact_write: ToolAnnotations = ToolAnnotations(
+        read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False
+    )
+    activation: ToolAnnotations = ToolAnnotations(
         read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False
     )
 
@@ -185,6 +192,28 @@ def build_server(
         """
         with _expected_errors(ToolError):
             return pipeline.plan_build(plan_id, expected_revision)
+
+    @server.tool(annotations=activation)
+    def plan_activate(
+        plan_id: str, expected_revision: str, snapshot_name: str | None = None
+    ) -> ActivationResult:
+        """Show a render-ready revision in the local live UI; offline.
+
+        Builds or reuses the revision artifact, copies its snapshot into
+        plans/snapshots/<snapshot_name> (default: plan_id) and switches the UI's
+        active pointer. Open browsers refresh by themselves. Refuses to replace a
+        hand-maintained snapshot; choose another snapshot_name instead.
+
+        Args:
+            plan_id (str): Explicit plan identifier.
+            expected_revision (str): Revision returned by the last plan_get/write.
+            snapshot_name (str | None): Target snapshot name; defaults to plan_id.
+
+        Returns:
+            ActivationResult: Activated snapshot, previous pointer and validation.
+        """
+        with _expected_errors(ToolError):
+            return pipeline.plan_activate(plan_id, expected_revision, snapshot_name)
 
     @server.resource("travel://plans", mime_type="application/json")
     def plans_resource() -> str:

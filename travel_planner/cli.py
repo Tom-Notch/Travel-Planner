@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import ipaddress
+import os
+import secrets
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Annotated, Any, Literal, cast
+from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, cast
 
 import typer
 from dotenv import load_dotenv
@@ -14,12 +17,17 @@ from rich.table import Table
 
 from travel_planner import __version__
 from travel_planner.config import (
+    ALLOWED_TAILSCALE_LOGINS_ENV,
     OUTPUT_DIR,
     PLANS_ROOT,
     SNAPSHOTS_DIR,
     Settings,
     active_snapshot_dir,
 )
+from travel_planner.identity_gate import TAILSCALE_LOGIN_HEADER, parse_login_allowlist
+
+if TYPE_CHECKING:
+    from fastapi import FastAPI
 
 # Importing the CLI stays side-effect free. Legacy commands load the repository
 # .env into os.environ as main did (subprocesses such as the PDF renderer read
@@ -496,15 +504,256 @@ def build(
             subprocess.run(["xdg-open", str(index)], check=False)  # noqa: S603, S607
 
 
+_SERVER_IMPORT_PATH: Final[str] = "travel_planner.server:app"
+# Open event streams never finish by themselves; cap how long a reload or Ctrl-C
+# waits for in-flight responses before uvicorn cancels them.
+_GRACEFUL_SHUTDOWN_SECONDS: Final[int] = 3
+_GATE_PROBE_PATH: Final[str] = "/api/health"
+_GATE_STATIC_PROBE_PATH: Final[str] = "/"
+
+
+def _serve_allowlist(cli_logins: list[str] | None, settings: Settings) -> frozenset[str]:
+    """Resolve the tailnet identity allowlist for this ``serve`` process.
+
+    Args:
+        cli_logins (list[str] | None): ``--allowed-tailscale-login`` values.
+        settings (Settings): Process settings (environment and ``.env``).
+
+    Returns:
+        frozenset[str]: The CLI logins when any were given (they replace
+        ``TRAVEL_PLANNER_ALLOWED_TAILSCALE_LOGINS``), else that variable's logins.
+        Empty means the gate is off.
+
+    Raises:
+        typer.BadParameter: If the option was given but names no login, which
+            would otherwise start the server silently ungated.
+    """
+    if not cli_logins:
+        return settings.allowed_tailscale_logins
+    logins: frozenset[str] = parse_login_allowlist(cli_logins)
+    if not logins:
+        raise typer.BadParameter(
+            "give at least one non-empty login", param_hint="'--allowed-tailscale-login'"
+        )
+    return logins
+
+
+def _is_loopback_host(host: str) -> bool:
+    """Tell whether a bind address only accepts connections from this machine.
+
+    Args:
+        host (str): Host name or IP address to bind.
+
+    Returns:
+        bool: True for ``localhost`` and loopback IPv4/IPv6 addresses.
+    """
+    candidate: str = host.strip().strip("[]").lower()
+    if candidate == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(candidate).is_loopback
+    except ValueError:
+        return False
+
+
+def _identity_gate_failures(server_app: FastAPI, logins: frozenset[str]) -> list[str]:
+    """Probe the identity gate in-process, before any port is bound.
+
+    Requests without the header or from an unknown login must get 403 (on the
+    API and on the static UI path); every allowlisted login must get 200.
+
+    Args:
+        server_app (FastAPI): App about to be served.
+        logins (frozenset[str]): Allowlist the gate must enforce.
+
+    Returns:
+        list[str]: One message per failed probe; empty when the gate enforces.
+    """
+    from fastapi.testclient import TestClient
+
+    stranger: str = f"gate-self-test-{secrets.token_hex(8)}@invalid"
+    probes: list[tuple[str, str, dict[str, str], int]] = [
+        ("API request without an identity header", _GATE_PROBE_PATH, {}, 403),
+        ("UI request without an identity header", _GATE_STATIC_PROBE_PATH, {}, 403),
+        (
+            "API request from a login outside the allowlist",
+            _GATE_PROBE_PATH,
+            {TAILSCALE_LOGIN_HEADER: stranger},
+            403,
+        ),
+        *(
+            (f"API request from {login}", _GATE_PROBE_PATH, {TAILSCALE_LOGIN_HEADER: login}, 200)
+            for login in sorted(logins)
+        ),
+    ]
+    failures: list[str] = []
+    label: str
+    path: str
+    headers: dict[str, str]
+    expected: int
+    client: TestClient = TestClient(server_app, raise_server_exceptions=False)
+    try:
+        for label, path, headers, expected in probes:
+            status: int = client.get(path, headers=headers).status_code
+            if status != expected:
+                failures.append(f"{label}: expected HTTP {expected}, got {status}")
+    finally:
+        client.close()
+    return failures
+
+
+def _build_server_app(logins: frozenset[str], host: str) -> FastAPI:
+    """Create the app to serve; refuse to start a gate that would not enforce.
+
+    Args:
+        logins (frozenset[str]): Identity-gate allowlist; empty disables the gate.
+        host (str): Address the server will bind.
+
+    Returns:
+        FastAPI: The app, already self-tested when the gate is on.
+
+    Raises:
+        typer.Exit: With code 1 when the gate is requested on a non-loopback
+            host, or when the in-process self-test shows it is not enforcing.
+    """
+    if logins:
+        if not _is_loopback_host(host):
+            console.print(
+                f"[red]✗ refusing to start: --host {host} is not a loopback address.[/] "
+                "The identity gate trusts the Tailscale-User-Login header, which only "
+                "`tailscale serve` can vouch for: bind 127.0.0.1 and publish with "
+                "`tailscale serve` (never Funnel)."
+            )
+            raise typer.Exit(1)
+        # Reload workers import the app afresh in a child process and read the
+        # allowlist from the environment, exactly as create_app() does below.
+        os.environ[ALLOWED_TAILSCALE_LOGINS_ENV] = ",".join(sorted(logins))
+    from travel_planner import server
+
+    server_app: FastAPI = server.create_app()
+    if not logins:
+        return server_app
+    failures: list[str] = _identity_gate_failures(server_app, logins)
+    failure: str
+    if failures:
+        console.print("[red]✗ refusing to start: the tailnet identity gate is not enforcing.[/]")
+        for failure in failures:
+            console.print(f"  [red]•[/] {failure}")
+        raise typer.Exit(1)
+    console.print(
+        f"[green]✓[/] tailnet identity gate enforcing; allowed: {', '.join(sorted(logins))}"
+    )
+    return server_app
+
+
+@app.command()
+def activate(
+    plan_id: Annotated[str, typer.Option("--plan", help="Explicit MCP draft/snapshot ID.")],
+    workspace: Annotated[Path, typer.Option("--workspace", help="Absolute data/repository root.")],
+    snapshot_name: Annotated[
+        str | None,
+        typer.Option("--snapshot-name", help="Snapshot to activate under; defaults to --plan."),
+    ] = None,
+) -> None:
+    """Show a draft's current render-ready revision in the local live UI.
+
+    Builds (or reuses) the revision artifact offline, copies it into
+    ``plans/snapshots`` and switches the active pointer. A running server and its
+    open browsers pick the change up without a restart or manual reload.
+
+    Args:
+        plan_id (str): Explicit MCP draft/snapshot ID.
+        workspace (Path): Absolute data/repository root.
+        snapshot_name (str | None, optional): Target snapshot name. Defaults to None,
+            which activates under ``plan_id``.
+
+    Raises:
+        typer.Exit: When the draft is stale or not render-ready, or the target
+            snapshot is hand-maintained.
+    """
+    from travel_planner.mcp_workflow import PlanView, WorkflowError
+    from travel_planner.pipeline import ActivationResult, PlanPipeline
+
+    try:
+        pipeline: PlanPipeline = PlanPipeline(workspace)
+        current: PlanView = pipeline.store.get(plan_id)
+        result: ActivationResult = pipeline.plan_activate(plan_id, current.revision, snapshot_name)
+    except WorkflowError as exc:
+        console.print(f"[red]✗ {exc}[/]")
+        raise typer.Exit(1) from exc
+    console.print(
+        f"[green]✓[/] Active snapshot: {result.snapshot_name} "
+        f"(previously {result.previous_active}; revision {result.revision})"
+    )
+
+
 @app.command()
 def serve(
     open_browser: bool = typer.Option(False, "--open"),
+    host: Annotated[
+        str | None,
+        typer.Option(
+            "--host",
+            help="Bind address. Defaults to TRAVEL_PLANNER_HOST (127.0.0.1).",
+        ),
+    ] = None,
+    port: Annotated[
+        int | None,
+        typer.Option(
+            "--port",
+            min=1,
+            max=65535,
+            help="Bind port. Defaults to TRAVEL_PLANNER_PORT (8787).",
+        ),
+    ] = None,
+    reload: Annotated[
+        bool,
+        typer.Option(
+            "--reload/--no-reload",
+            help=(
+                "Restart when source files change (development). Use --no-reload for "
+                "long-running instances so a later checkout cannot swap in new code."
+            ),
+        ),
+    ] = True,
+    allowed_tailscale_logins: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--allowed-tailscale-login",
+            help=(
+                "Admit only requests whose Tailscale-User-Login header is this login "
+                "(repeatable). Replaces TRAVEL_PLANNER_ALLOWED_TAILSCALE_LOGINS. Needs a "
+                "loopback --host behind `tailscale serve`; startup self-tests the gate."
+            ),
+        ),
+    ] = None,
 ) -> None:
-    """Start FastAPI server + Astro dev server. UI at http://127.0.0.1:8787."""
-    s = Settings()
+    """Start the backend: API + built UI at http://127.0.0.1:8787 by default.
+
+    The Astro dev server runs separately (cd web && npm run dev).
+    \f
+    Args:
+        open_browser (bool, optional): Open the UI in a browser. Defaults to False.
+        host (str | None, optional): Bind address. Defaults to None, meaning
+            ``TRAVEL_PLANNER_HOST``.
+        port (int | None, optional): Bind port. Defaults to None, meaning
+            ``TRAVEL_PLANNER_PORT``.
+        reload (bool, optional): Restart on source changes. Defaults to True.
+        allowed_tailscale_logins (list[str] | None, optional): Identity-gate
+            allowlist overriding the environment. Defaults to None.
+
+    Raises:
+        typer.Exit: When the identity gate cannot be started safely, or the
+            route guarantee fails.
+    """
+    settings: Settings = Settings()
+    bind_host: str = host if host is not None else settings.TRAVEL_PLANNER_HOST
+    bind_port: int = port if port is not None else settings.TRAVEL_PLANNER_PORT
+    logins: frozenset[str] = _serve_allowlist(allowed_tailscale_logins, settings)
+    server_app: FastAPI = _build_server_app(logins, bind_host)
     # Backfill real routes, then hard-fail if any surface leg is still a fake
     # straight line — a plan never gets served with an unreal connection.
-    snapshot_dir = active_snapshot_dir()
+    snapshot_dir: Path = active_snapshot_dir()
     try:
         from travel_planner.polyline_backfill import auto_backfill
 
@@ -513,9 +762,7 @@ def serve(
         console.print(f"[yellow]route backfill skipped: {exc}[/]")
     _stitch_connections(snapshot_dir)
     _enforce_route_guarantee(snapshot_dir)
-    console.print(
-        f"[green]✓[/] starting backend at http://{s.TRAVEL_PLANNER_HOST}:{s.TRAVEL_PLANNER_PORT}"
-    )
+    console.print(f"[green]✓[/] starting backend at http://{bind_host}:{bind_port}")
     console.print(
         "[dim]Astro dev server runs separately: cd web && npm run dev (proxies to backend)[/]"
     )
@@ -523,13 +770,15 @@ def serve(
 
     if open_browser and shutil.which("open"):
         subprocess.Popen(  # noqa: S603
-            ["open", f"http://{s.TRAVEL_PLANNER_HOST}:{s.TRAVEL_PLANNER_PORT}"]  # noqa: S607
+            ["open", f"http://{bind_host}:{bind_port}"]  # noqa: S607
         )
+    # Without reload, serve the exact app object the gate self-test just probed.
     uvicorn.run(
-        "travel_planner.server:app",
-        host=s.TRAVEL_PLANNER_HOST,
-        port=s.TRAVEL_PLANNER_PORT,
-        reload=True,
+        _SERVER_IMPORT_PATH if reload else server_app,
+        host=bind_host,
+        port=bind_port,
+        reload=reload,
+        timeout_graceful_shutdown=_GRACEFUL_SHUTDOWN_SECONDS,
     )
 
 

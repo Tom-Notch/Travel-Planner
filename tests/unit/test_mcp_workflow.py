@@ -361,6 +361,7 @@ async def test_real_stdio_sdk_offline_planning_trajectory(tmp_path: Path) -> Non
             "place_resolve",
             "routes_refresh",
             "plan_build",
+            "plan_activate",
         }
         assert tools["plan_get"].annotations.read_only_hint
         assert not tools["plan_replace_draft"].annotations.open_world_hint

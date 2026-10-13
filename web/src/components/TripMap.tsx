@@ -26,6 +26,7 @@ import {
   type Locale,
 } from "@/lib/i18n/locale";
 import type { Day, Place, Trip } from "@/lib/types";
+import { viewportKey } from "@/lib/viewport-key";
 import { useUIStore } from "@/stores/ui";
 
 interface Props {
@@ -327,8 +328,20 @@ export function TripMap({ trip, apiKey }: Props) {
     return out;
   }, [focusDay, clusteredMarkers]);
 
+  // Re-fit only when the framed geometry or selection changes. Live plan
+  // refreshes (and hover restyles) hand in fresh arrays with the same geometry;
+  // those must not yank the camera away from where the user panned it.
+  const cameraKey: string = useMemo(
+    () => viewportKey(selectedFocus, markers, segments, hasFlight),
+    [selectedFocus, markers, segments, hasFlight],
+  );
+  const cameraInputs = useRef({ selectedFocus, markers, segments, hasFlight });
+  cameraInputs.current = { selectedFocus, markers, segments, hasFlight };
+
   useEffect(() => {
     if (!map || !isLoaded) return;
+    const { selectedFocus, markers, segments, hasFlight } =
+      cameraInputs.current;
 
     const div = map.getDiv();
     const w = div.clientWidth || 800;
@@ -399,7 +412,7 @@ export function TripMap({ trip, apiKey }: Props) {
         flyHandleRef,
       );
     }
-  }, [map, isLoaded, selectedFocus, markers, segments, hasFlight]);
+  }, [map, isLoaded, cameraKey]);
 
   useEffect(() => {
     return () => {

@@ -3,10 +3,14 @@
 The host agent reasons and confirms locations. This service supplies operations:
 provider candidates are evidence, never silent edits; refresh is compare-and-swap;
 build is offline and never changes legacy snapshots or active-plan pointers.
+Activation is the single explicit step that shows a built revision in the local
+UI: it copies the immutable artifact snapshot into ``plans/snapshots`` and moves
+the active pointer, refusing to overwrite hand-maintained snapshots.
 """
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import io
 import json
@@ -14,8 +18,9 @@ import math
 import os
 import shutil
 import tempfile
-from collections.abc import Callable
-from contextlib import redirect_stderr
+import uuid
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, redirect_stderr
 from pathlib import Path
 from typing import Any, Literal
 
@@ -41,7 +46,7 @@ from travel_planner.mcp_workflow import (
 )
 from travel_planner.models import ItemType, Place, TransitMode
 from travel_planner.render.builder import build_static
-from travel_planner.storage import write_trip
+from travel_planner.storage import current_snapshot_name, set_current_snapshot, write_trip
 
 Provider = Literal["google", "amap"]
 ProviderChoice = Literal["auto", "google", "amap"]
@@ -67,11 +72,17 @@ PIPELINE_WORKFLOW: str = """Travel planning workflow
 6. Explicitly call routes_refresh with the current expected_revision to request
    only missing/stale routes. Per-operation provider calls are bounded by server
    policy. Unsupported modes, absent credentials, failures and limits remain
-   unresolved; buses and ferries never silently become driving routes.
+   unresolved; shuttles follow roads and use driving geometry, while buses and
+   ferries never silently become driving routes.
 7. Validate again. plan_build requires a current revision and render_ready draft;
    it builds offline in an isolated revision artifact without changing source
    snapshots or active pointers. CLI build/export --plan uses the same readiness gate.
-8. On revision_conflict, reread and reconcile; never blindly retry stale writes.
+8. To show the result in the local live UI, call plan_activate with the same
+   revision. It builds (or reuses) the artifact offline, copies its snapshot to
+   plans/snapshots/<snapshot_name> and switches the UI's active pointer; open
+   browsers refresh by themselves. It never overwrites a hand-maintained snapshot;
+   pass a different snapshot_name instead.
+9. On revision_conflict, reread and reconcile; never blindly retry stale writes.
 Render readiness proves offline structure/geometry only, not opening hours,
 availability, prices, travel-time feasibility or reservations. Build artifacts
 may include estimated travel times. Summarize unresolved assumptions for the user.
@@ -129,6 +140,37 @@ class BuildArtifact(BaseModel):
     validation: ValidationReport
     network_access: bool = False
     active_plan_changed: bool = False
+
+
+# Marker written into every snapshot that plan_activate owns. A snapshot without
+# it is hand-maintained (legacy) and is never replaced by activation.
+ACTIVATION_MARKER: str = ".activated.json"
+
+
+class ActivationResult(BaseModel):
+    """Outcome of making a built revision the local UI's active plan.
+
+    Attributes:
+        plan_id (str): Activated plan identifier.
+        revision (str): Draft revision that was built and activated.
+        snapshot_name (str): Name under ``plans/snapshots`` now marked active.
+        snapshot_directory (str): Absolute path of the activated snapshot copy.
+        artifact_directory (str): Immutable build artifact the copy came from.
+        previous_active (str | None): Active snapshot name before this call.
+        validation (ValidationReport): Validation of the activated revision.
+        network_access (bool): Always False; activation is offline.
+        active_plan_changed (bool): Always True; the pointer names this snapshot.
+    """
+
+    plan_id: str
+    revision: str
+    snapshot_name: str
+    snapshot_directory: str
+    artifact_directory: str
+    previous_active: str | None
+    validation: ValidationReport
+    network_access: bool = False
+    active_plan_changed: bool = True
 
 
 def _fetch_route(
@@ -346,6 +388,8 @@ class PlanPipeline:
                 TransitMode.WALKING,
                 TransitMode.UBER,
                 TransitMode.TAXI,
+                # Airport/rental shuttles run on public roads: driving geometry.
+                TransitMode.SHUTTLE,
             }
             if selected == "google":
                 allowed_modes.add(TransitMode.BUS)
@@ -508,3 +552,97 @@ class PlanPipeline:
                 trip_json=str(data),
                 validation=current.validation,
             )
+
+    @contextmanager
+    def _activation_lock(self) -> Iterator[None]:
+        """Serialize activations; plan IDs cannot start with a dot, so no collision.
+
+        Yields:
+            None: While the workspace-wide activation lock is held.
+        """
+        lock_dir: Path = self.store._contained(self.store.workspace / "plans" / ".mcp-locks")
+        lock_dir.mkdir(parents=True, exist_ok=True)
+        lock_path: Path = self.store._contained(lock_dir / ".activation.lock")
+        descriptor: int = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            yield
+        finally:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+            os.close(descriptor)
+
+    def plan_activate(
+        self, plan_id: str, expected_revision: str, snapshot_name: str | None = None
+    ) -> ActivationResult:
+        """Show a render-ready revision in the local UI, entirely offline.
+
+        Builds (or reuses) the revision artifact, copies its snapshot to
+        ``plans/snapshots/<snapshot_name>`` through a same-filesystem rename swap,
+        marks the copy as activation-owned, then atomically points
+        ``plans/current.yaml`` at it. The artifact itself is never modified.
+
+        Args:
+            plan_id (str): Explicit plan identifier.
+            expected_revision (str): Revision the caller last observed.
+            snapshot_name (str | None, optional): Snapshot name to activate under.
+                Defaults to ``plan_id``.
+
+        Returns:
+            ActivationResult: Activated snapshot, previous pointer and validation.
+
+        Raises:
+            WorkflowError: On revision conflicts, unready drafts, invalid names, or
+                when the target snapshot is hand-maintained (no activation marker).
+        """
+        name: str = require_id(snapshot_name or plan_id)
+        artifact: BuildArtifact = self.plan_build(plan_id, expected_revision)
+        plans_root: Path = self.store._contained(self.store.workspace / "plans")
+        target: Path = self.store._contained(plans_root / "snapshots" / name)
+        with self._activation_lock():
+            if target.exists() and not (target / ACTIVATION_MARKER).is_file():
+                raise WorkflowError(
+                    f"activation_conflict: snapshot {name!r} is hand-maintained; "
+                    "pass a different snapshot_name"
+                )
+            staging: Path = self.store._contained(plans_root / ".activation")
+            staging.mkdir(parents=True, exist_ok=True)
+            token: str = uuid.uuid4().hex
+            staged: Path = self.store._contained(staging / f"{name}.{token}")
+            retired: Path = self.store._contained(staging / f"{name}.{token}.retired")
+            try:
+                shutil.copytree(Path(artifact.snapshot_directory), staged)
+                (staged / ACTIVATION_MARKER).write_text(
+                    json.dumps(
+                        {
+                            "plan_id": plan_id,
+                            "revision": artifact.revision,
+                            "artifact_directory": artifact.artifact_directory,
+                        },
+                        indent=2,
+                    ),
+                    encoding="utf-8",
+                )
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if target.exists():
+                    os.replace(target, retired)
+                try:
+                    os.replace(staged, target)
+                except OSError:
+                    if retired.exists() and not target.exists():
+                        os.replace(retired, target)
+                    raise
+            finally:
+                for leftover in (staged, retired):
+                    if leftover.exists():
+                        shutil.rmtree(leftover)
+            previous: str | None = current_snapshot_name(plans_root)
+            set_current_snapshot(plans_root, name)
+        return ActivationResult(
+            plan_id=plan_id,
+            revision=artifact.revision,
+            snapshot_name=name,
+            snapshot_directory=str(target),
+            artifact_directory=artifact.artifact_directory,
+            previous_active=previous,
+            validation=artifact.validation,
+        )
