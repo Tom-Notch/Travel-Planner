@@ -1,5 +1,7 @@
 import { test } from "@playwright/test";
 
+import { activeTrip, dayButton, titledDays } from "./active-trip";
+
 test.skip(!!process.env.CI, "local only");
 
 test("capture browser console messages", async ({ page }) => {
@@ -15,26 +17,15 @@ test("capture browser console messages", async ({ page }) => {
     events.push(`[requestfailed] ${req.url()} - ${req.failure()?.errorText}`),
   );
 
-  await page.goto("/", { waitUntil: "networkidle", timeout: 25000 });
+  const trip = await activeTrip(page);
+  // /api/events keeps a live-update stream open, so the network never idles.
+  await page.goto("/", { waitUntil: "load", timeout: 25000 });
   await page.waitForTimeout(3500);
 
-  // Click May 14 to exercise polylines
-  const may14 = page
-    .locator("button")
-    .filter({ hasText: /May 14/ })
-    .first();
-  if ((await may14.count()) > 0) {
-    await may14.click();
-    await page.waitForTimeout(1500);
-  }
-
-  // Click May 11 to exercise flight + world view
-  const may11 = page
-    .locator("button")
-    .filter({ hasText: /May 11/ })
-    .first();
-  if ((await may11.count()) > 0) {
-    await may11.click();
+  // Expand the first couple of days of the active plan to exercise routes.
+  const days = trip === null ? [] : titledDays(trip);
+  for (const day of days.slice(0, 2)) {
+    await dayButton(page, day).click();
     await page.waitForTimeout(1500);
   }
 
