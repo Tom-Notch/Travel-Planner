@@ -199,6 +199,11 @@ export function StreetViewPanel({
               </span>
             </div>
           )}
+          {place.notes && (
+            <p className="mt-2 text-xs leading-5 whitespace-pre-line text-zinc-600 dark:text-zinc-300">
+              {place.notes}
+            </p>
+          )}
         </div>
 
         <div className="mt-3 grid grid-cols-2 gap-2">
