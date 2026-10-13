@@ -22,7 +22,7 @@ from travel_planner.identity_gate import (
 from travel_planner.live_updates import LiveUpdateSettings
 from travel_planner.server import create_app
 
-TOM: str = "tom.notch@starlife.ai"
+TRAVELER: str = "traveler@example.com"
 UI_MARKER: str = "<h1>planner ui</h1>"
 GATED_GET_PATHS: tuple[str, ...] = ("/api/health", "/api/trip/revision", "/", "/index.html")
 QUIET_STREAM: LiveUpdateSettings = LiveUpdateSettings(
@@ -37,9 +37,12 @@ Headers = Sequence[tuple[str, str]]
 REJECTED_HEADERS: dict[str, Headers] = {
     "missing": (),
     "empty": ((TAILSCALE_LOGIN_HEADER, "  "),),
-    "other user": ((TAILSCALE_LOGIN_HEADER, "someone.else@starlife.ai"),),
-    "lookalike": ((TAILSCALE_LOGIN_HEADER, f"{TOM}.evil.example"),),
-    "duplicated": ((TAILSCALE_LOGIN_HEADER, TOM), (TAILSCALE_LOGIN_HEADER, "robot@starlife.ai")),
+    "other user": ((TAILSCALE_LOGIN_HEADER, "someone.else@example.com"),),
+    "lookalike": ((TAILSCALE_LOGIN_HEADER, f"{TRAVELER}.evil.example"),),
+    "duplicated": (
+        (TAILSCALE_LOGIN_HEADER, TRAVELER),
+        (TAILSCALE_LOGIN_HEADER, "robot@example.com"),
+    ),
 }
 
 
@@ -68,14 +71,14 @@ def test_allowlist_parsing_normalizes_case_whitespace_and_blanks(
         monkeypatch (pytest.MonkeyPatch): Fixture for the environment.
         tmp_path (Path): Working directory without a ``.env``.
     """
-    assert parse_login_allowlist(" Tom.Notch@Starlife.AI , ,b@x ") == frozenset({TOM, "b@x"})
+    assert parse_login_allowlist(" Traveler@Example.COM , ,b@x ") == frozenset({TRAVELER, "b@x"})
     assert parse_login_allowlist(["a@x", "B@x, c@x", " "]) == frozenset({"a@x", "b@x", "c@x"})
     assert parse_login_allowlist(" , ") == frozenset()
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("TRAVEL_PLANNER_ALLOWED_TAILSCALE_LOGINS", raising=False)
     assert Settings().allowed_tailscale_logins == frozenset()
-    monkeypatch.setenv("TRAVEL_PLANNER_ALLOWED_TAILSCALE_LOGINS", f" {TOM.upper()} ,")
-    assert Settings().allowed_tailscale_logins == frozenset({TOM})
+    monkeypatch.setenv("TRAVEL_PLANNER_ALLOWED_TAILSCALE_LOGINS", f" {TRAVELER.upper()} ,")
+    assert Settings().allowed_tailscale_logins == frozenset({TRAVELER})
 
 
 @pytest.mark.parametrize("path", GATED_GET_PATHS)
@@ -99,14 +102,14 @@ def test_module_app_reads_the_allowlist_from_the_environment(
         plan_workspace (PlanWorkspace): Plans tree with ``alpha`` active.
         monkeypatch (pytest.MonkeyPatch): Fixture for the environment.
     """
-    monkeypatch.setenv("TRAVEL_PLANNER_ALLOWED_TAILSCALE_LOGINS", TOM)
+    monkeypatch.setenv("TRAVEL_PLANNER_ALLOWED_TAILSCALE_LOGINS", TRAVELER)
     client: TestClient = TestClient(create_app())
     assert client.get("/api/health").status_code == 403
-    assert client.get("/api/health", headers={TAILSCALE_LOGIN_HEADER: TOM}).status_code == 200
+    assert client.get("/api/health", headers={TAILSCALE_LOGIN_HEADER: TRAVELER}).status_code == 200
 
 
 @pytest.mark.parametrize("path", GATED_GET_PATHS)
-@pytest.mark.parametrize("login", [TOM, " Tom.Notch@Starlife.AI "])
+@pytest.mark.parametrize("login", [TRAVELER, " Traveler@Example.COM "])
 def test_allowlisted_login_reaches_api_and_ui(
     plan_workspace: PlanWorkspace, path: str, login: str
 ) -> None:
@@ -117,7 +120,7 @@ def test_allowlisted_login_reaches_api_and_ui(
         path (str): Path to request.
         login (str): Header value sent by ``tailscale serve``.
     """
-    client: TestClient = TestClient(gated_app(plan_workspace, frozenset({TOM})))
+    client: TestClient = TestClient(gated_app(plan_workspace, frozenset({TRAVELER})))
     assert client.get(path, headers={TAILSCALE_LOGIN_HEADER: login}).status_code == 200
 
 
@@ -133,7 +136,7 @@ def test_other_identities_are_rejected_everywhere(
         path (str): Path to request.
         headers (Headers): Request headers to send.
     """
-    client: TestClient = TestClient(gated_app(plan_workspace, frozenset({TOM})))
+    client: TestClient = TestClient(gated_app(plan_workspace, frozenset({TRAVELER})))
     response: httpx.Response = client.get(path, headers=list(headers))
     assert response.status_code == 403
     assert response.headers["content-type"].startswith("text/plain")
@@ -148,9 +151,9 @@ def test_rejected_identity_cannot_switch_snapshots(plan_workspace: PlanWorkspace
         plan_workspace (PlanWorkspace): Plans tree with ``alpha`` active.
     """
     plan_workspace.snapshot("beta").mkdir(parents=True)
-    client: TestClient = TestClient(gated_app(plan_workspace, frozenset({TOM})))
+    client: TestClient = TestClient(gated_app(plan_workspace, frozenset({TRAVELER})))
     response: httpx.Response = client.post(
-        "/api/snapshots/load/beta", headers={TAILSCALE_LOGIN_HEADER: "robot@starlife.ai"}
+        "/api/snapshots/load/beta", headers={TAILSCALE_LOGIN_HEADER: "robot@example.com"}
     )
     assert response.status_code == 403
     current: str = (plan_workspace.plans / "current.yaml").read_text(encoding="utf-8")
@@ -165,8 +168,10 @@ async def test_allowlisted_login_receives_the_event_stream(
     Args:
         plan_workspace (PlanWorkspace): Plans tree with ``alpha`` active.
     """
-    app: FastAPI = gated_app(plan_workspace, frozenset({TOM}))
-    call: StreamingCall = await open_stream(app, "/api/events", ((TAILSCALE_LOGIN_HEADER, TOM),))
+    app: FastAPI = gated_app(plan_workspace, frozenset({TRAVELER}))
+    call: StreamingCall = await open_stream(
+        app, "/api/events", ((TAILSCALE_LOGIN_HEADER, TRAVELER),)
+    )
     try:
         assert call.status == 200
         assert (await call.next_message()).event == "revision"
@@ -199,7 +204,7 @@ async def test_other_identities_cannot_open_the_event_stream(
         headers (Headers): Request headers to send.
     """
     call: StreamingCall = await open_stream(
-        gated_app(plan_workspace, frozenset({TOM})), "/api/events", headers
+        gated_app(plan_workspace, frozenset({TRAVELER})), "/api/events", headers
     )
     try:
         assert call.status == 403
@@ -243,15 +248,15 @@ async def test_gate_closes_unauthorized_websockets_and_passes_lifespan() -> None
         """
         sent.append(message)
 
-    gate: TailscaleIdentityGate = TailscaleIdentityGate(inner, [TOM])
+    gate: TailscaleIdentityGate = TailscaleIdentityGate(inner, [TRAVELER])
     robot: Scope = {
         "type": "websocket",
         "path": "/ws",
-        "headers": [(b"tailscale-user-login", b"robot@starlife.ai")],
+        "headers": [(b"tailscale-user-login", b"robot@example.com")],
     }
     await gate(robot, receive, send)
     assert sent == [{"type": "websocket.close", "code": 1008}]
     assert reached == []
-    await gate({**robot, "headers": [(b"tailscale-user-login", TOM.encode())]}, receive, send)
+    await gate({**robot, "headers": [(b"tailscale-user-login", TRAVELER.encode())]}, receive, send)
     await gate({"type": "lifespan"}, receive, send)
     assert reached == ["websocket", "lifespan"]

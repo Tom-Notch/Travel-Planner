@@ -49,7 +49,6 @@ The hierarchy lives on disk as one YAML per day + one JSON per place. See
 │  ├─ models.py      — Pydantic v2 typed graph                    │
 │  ├─ storage.py     — read/write YAML/JSON                       │
 │  ├─ time_engine.py — leg + gap computation (haversine fallback) │
-│  ├─ importers/     — migrate from sibling repos                 │
 │  ├─ render/        — static HTML build                          │
 │  ├─ exporters/     — PDF guidebook, ICS, Calendar push          │
 │  ├─ cli.py         — typer: init, build, serve, snapshot, …    │

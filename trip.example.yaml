@@ -1,0 +1,63 @@
+# Example trip snapshot seed. Copy to plans/snapshots/<name>/trip.yaml and edit,
+# OR let the `travel-planner init --name <name>` CLI walk you through setup.
+#
+# This file is a tracked schema example with placeholder values only. Real
+# per-trip data lives under plans/, which is gitignored on purpose so trip
+# details stay local to each clone.
+
+trip:
+  id: sample-weekend
+  title: Sample Weekend Trip
+  start_date: 2030-06-07
+  end_date: 2030-06-09
+  primary_destination: Sample City
+  timezone_default: UTC
+  currency: USD
+
+people:
+  - id: traveler-a
+    name: Traveler A
+    role: leader
+    preferences:
+      flight_class_long: economy
+  - id: traveler-b
+    name: Traveler B
+    preferences:
+      dietary: vegetarian
+      energy_level: medium
+
+# Bases — where you sleep across the trip. The map color-codes by base.
+bases:
+  - name: Central hotel
+    nights: [2030-06-07, 2030-06-08]
+    place_ref: central-hotel
+
+# Soft preferences (used by the agent for suggestions, not hard filters)
+preferences:
+  energy_pacing: balanced # e.g. relaxed | balanced | packed
+  meal_style: mixed # e.g. local-only | mixed
+  must_haves:
+    - museum
+    - local-market
+  vetoes:
+    - overnight-bus
+
+# Budget caps (soft — agent surfaces overruns, doesn't block)
+budget:
+  total_ceiling_usd: 2000
+  buffer_pct: 0.10
+  by_category_caps:
+    flights: 800
+    lodging: 600
+    food: 300
+    activities: 200
+
+# Server / render
+render:
+  default_theme: system
+  show_route_polyline_on_select: true
+  cluster_pins_when_collapsed: true
+
+server:
+  host: 127.0.0.1
+  port: 8787

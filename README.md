@@ -173,7 +173,7 @@ Multiple plan variants live under `plans/snapshots/`:
 ```bash
 travel-planner snapshot list
 travel-planner snapshot save plan-c-extended-stay
-travel-planner snapshot load sample-plan-b
+travel-planner snapshot load plan-b
 travel-planner snapshot diff plan-a plan-b
 ```
 
@@ -202,7 +202,6 @@ travel_planner/
   time_engine.py  travel legs, gaps, and overlap logic
   render/         static web build orchestration
   exporters/      PDF guidebook export
-  importers/      source-specific migration helpers
   server.py       FastAPI local sidecar
 web/
   src/            Astro pages, React itinerary/map UI, and Zustand stores

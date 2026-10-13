@@ -35,11 +35,11 @@ describe("bookings", () => {
 
   it("sums known costs by state and skips missing ones", () => {
     const totals = bookingTotals([
-      reservation("flight", 298.2, { confirmation_code: "ABC" }),
+      reservation("flight", 250.5, { confirmation_code: "ABC" }),
       reservation("hotel", 1024),
-      reservation("getty", null),
+      reservation("museum", null),
     ]);
-    expect(totals).toEqual({ booked: 298.2, unbooked: 1024, total: 1322.2 });
+    expect(totals).toEqual({ booked: 250.5, unbooked: 1024, total: 1274.5 });
   });
 
   it("lists still-to-book reservations first, then by date", () => {

@@ -50,7 +50,7 @@ its own result dataclass, its own client, its own caching, no shared interface.
 | Preview                       | `street_view.py` (Google/Baidu)                                                               | Bespoke                                                                            |
 | Map render (FE)               | `TripMap` (Google) / `AmapTripMap` (Amap)                                                     | Two components, ad-hoc selection                                                   |
 | i18n (FE)                     | `lib/i18n` (locale registry + catalog)                                                        | **Already the target pattern** — use as template                                   |
-| Authoring                     | Hand-coded `importers/hawaii_plan.py` or agent-written YAML                                   | **No validated, tool-driven authoring path → the "flying routes" pain**            |
+| Authoring                     | Hand-coded per-trip importer modules or agent-written YAML                                    | **No validated, tool-driven authoring path → the "flying routes" pain**            |
 
 ## 2. Target architecture
 
