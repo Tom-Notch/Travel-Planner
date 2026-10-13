@@ -15,16 +15,18 @@ import json
 import shutil
 from pathlib import Path
 
+from travel_planner.connections import attach_connections
 from travel_planner.storage import load_trip
 from travel_planner.time_engine import HaversineFallback, all_gaps, all_legs
 
 
-def build_static(snapshot_dir: Path, output_dir: Path) -> None:
+def build_static(snapshot_dir: Path, output_dir: Path, *, web_root: Path | None = None) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
     data_dir = output_dir / "data"
     data_dir.mkdir(exist_ok=True)
 
     trip = load_trip(snapshot_dir)
+    attach_connections(trip, snapshot_dir)
     provider = HaversineFallback()
     legs = all_legs(trip, provider)
     gaps = all_gaps(trip)
@@ -34,9 +36,7 @@ def build_static(snapshot_dir: Path, output_dir: Path) -> None:
         "legs": {k: [leg.model_dump(mode="json") for leg in v] for k, v in legs.items()},
         "gaps": [g.model_dump(mode="json") for g in gaps],
     }
-    (data_dir / "trip.json").write_text(json.dumps(payload, indent=2, default=str))
-
-    web_dist = Path("web") / "dist"
+    web_dist = (web_root if web_root is not None else Path("web")) / "dist"
     if web_dist.exists():
         for entry in web_dist.iterdir():
             target = output_dir / entry.name
@@ -52,6 +52,9 @@ def build_static(snapshot_dir: Path, output_dir: Path) -> None:
     else:
         # minimal landing page if Astro hasn't been built yet
         (output_dir / "index.html").write_text(_FALLBACK_INDEX)
+    # A frontend bundle may contain a stale data directory; write this revision last.
+    data_dir.mkdir(parents=True, exist_ok=True)
+    (data_dir / "trip.json").write_text(json.dumps(payload, indent=2, default=str))
 
 
 _FALLBACK_INDEX = """<!doctype html>

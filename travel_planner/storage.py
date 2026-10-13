@@ -63,8 +63,12 @@ def _dump_json(p: Path, data: Any) -> None:
     p.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
 
 
-def load_trip(snapshot_dir: Path) -> Trip:
-    """Materialise a Trip aggregate from a snapshot directory."""
+def load_trip(snapshot_dir: Path, *, draft: bool = False) -> Trip:
+    """Materialise a Trip; ``draft`` permits not-yet-routed authoring items.
+
+    Draft reads are offline and never backfill missing routes. The existing
+    default remains strict for rendering callers.
+    """
     if not snapshot_dir.exists():
         raise FileNotFoundError(f"snapshot dir not found: {snapshot_dir}")
 
@@ -81,7 +85,7 @@ def load_trip(snapshot_dir: Path) -> Trip:
     if days_dir.exists():
         for day_path in sorted(days_dir.glob("*.yaml")):
             payload = _load_yaml(day_path) or {}
-            days.append(_day_from_payload(payload))
+            days.append(_day_from_payload(payload, draft=draft))
 
     reservations_dir = snapshot_dir / "reservations"
     reservations: list[Reservation] = []
@@ -97,18 +101,23 @@ def load_trip(snapshot_dir: Path) -> Trip:
         for pf in sorted(places_dir.glob("*.json")):
             payload = _load_json(pf) or {}
             place = Place(**payload)
+            if place.id in places:
+                raise ValueError(f"duplicate place id {place.id!r} in snapshot")
             places[place.id] = place
 
-    return Trip(
-        metadata=metadata,
-        people=people,
-        bases=bases,
-        days=days,
-        reservations=reservations,
-        places=places,
-        budget=budget,
-        preferences=preferences,
-        notes=notes,
+    return Trip.model_validate(
+        {
+            "metadata": metadata,
+            "people": people,
+            "bases": bases,
+            "days": days,
+            "reservations": reservations,
+            "places": places,
+            "budget": budget,
+            "preferences": preferences,
+            "notes": notes,
+        },
+        context={"skip_route_check": draft},
     )
 
 
@@ -145,21 +154,27 @@ def _normalize_item_payload(item: dict[str, Any]) -> dict[str, Any]:
     return {**item, "time_window": new_tw}
 
 
-def _day_from_payload(payload: dict[str, Any]) -> Day:
-    items = [Item(**_normalize_item_payload(i)) for i in payload.get("items", [])]
-    return Day(
-        date=payload["date"],
-        title=payload.get("title"),
-        title_en=payload.get("title_en"),
-        base=payload.get("base"),
-        base_en=payload.get("base_en"),
-        primary_timezone=payload.get(
-            "primary_timezone", payload.get("timezone", "Pacific/Honolulu")
-        ),
-        pacing=payload.get("pacing"),
-        items=items,
-        notes=payload.get("notes", ""),
-        notes_en=payload.get("notes_en"),
+def _day_from_payload(payload: dict[str, Any], *, draft: bool = False) -> Day:
+    items: list[Item] = [
+        Item.model_validate(_normalize_item_payload(i), context={"skip_route_check": draft})
+        for i in payload.get("items", [])
+    ]
+    return Day.model_validate(
+        {
+            "date": payload["date"],
+            "title": payload.get("title"),
+            "title_en": payload.get("title_en"),
+            "base": payload.get("base"),
+            "base_en": payload.get("base_en"),
+            "primary_timezone": payload.get(
+                "primary_timezone", payload.get("timezone", "Pacific/Honolulu")
+            ),
+            "pacing": payload.get("pacing"),
+            "items": items,
+            "notes": payload.get("notes", ""),
+            "notes_en": payload.get("notes_en"),
+        },
+        context={"skip_route_check": draft},
     )
 
 

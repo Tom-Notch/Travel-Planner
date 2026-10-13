@@ -1,0 +1,110 @@
+[
+  {
+    "content": [
+      {
+        "type": "tool_use",
+        "id": "create",
+        "name": "plan_create",
+        "input": {
+          "metadata": {
+            "id": "offline-demo",
+            "title": "Synthetic offline trip",
+            "start_date": "2026-11-01",
+            "end_date": "2026-11-01",
+            "primary_destination": "Fixture City",
+            "timezone_default": "UTC",
+            "currency": "USD"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "content": [
+      {
+        "type": "tool_use",
+        "id": "replace",
+        "name": "plan_replace_draft",
+        "input": {
+          "plan_id": "offline-demo",
+          "expected_revision": {
+            "$ref": "results.create.structured_content.revision"
+          },
+          "draft": {
+            "metadata": {
+              "id": "offline-demo",
+              "title": "Synthetic offline trip",
+              "start_date": "2026-11-01",
+              "end_date": "2026-11-01",
+              "primary_destination": "Fixture City",
+              "timezone_default": "UTC",
+              "currency": "USD"
+            },
+            "budget": { "currency": "USD" },
+            "days": [
+              {
+                "date": "2026-11-01",
+                "primary_timezone": "UTC",
+                "items": [
+                  {
+                    "id": "fixture-visit",
+                    "type": "activity",
+                    "title": "Synthetic fixture stop",
+                    "place_id": "fixture-place",
+                    "time_window": {
+                      "start": "10:00",
+                      "end": "11:00"
+                    }
+                  }
+                ]
+              }
+            ],
+            "places": {
+              "fixture-place": {
+                "id": "fixture-place",
+                "name": "Synthetic fixture location",
+                "lat": 40.44,
+                "lng": -79.94
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "content": [
+      {
+        "type": "tool_use",
+        "id": "validate",
+        "name": "plan_validate",
+        "input": {
+          "plan_id": "offline-demo"
+        }
+      }
+    ]
+  },
+  {
+    "content": [
+      {
+        "type": "tool_use",
+        "id": "build",
+        "name": "plan_build",
+        "input": {
+          "plan_id": "offline-demo",
+          "expected_revision": {
+            "$ref": "results.replace.structured_content.revision"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "content": [
+      {
+        "type": "text",
+        "text": "The synthetic offline draft was structurally checked and built locally. This demonstrates tool orchestration only, not a researched itinerary or verified live travel."
+      }
+    ]
+  }
+]

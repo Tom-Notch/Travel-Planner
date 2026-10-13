@@ -29,6 +29,7 @@ from travel_planner.street_view import (
     AmapLocationPreviewResolver,
     BaiduPanoramaPreviewResolver,
     LocationPreviewResolver,
+    forget_preview_cache,
 )
 
 DAY_COLORS = [
@@ -252,6 +253,9 @@ def export_pdf(
     max_poi_images_per_day: int = 6,
     paper_size: str = DEFAULT_PAPER_SIZE,
     map_provider: Literal["google", "amap"] = "google",
+    export_root: Path | None = None,
+    cache_root: Path | None = None,
+    web_root: Path | None = None,
 ) -> PdfExportResult:
     """Export the active trip snapshot to a PDF guidebook.
 
@@ -260,10 +264,10 @@ def export_pdf(
     """
 
     trip = load_trip(snapshot_dir)
-    settings = settings or Settings()  # type: ignore[call-arg]
+    settings = settings or Settings()
     provider = map_provider
 
-    export_root = OUTPUT_DIR / "pdf"
+    export_root = export_root if export_root is not None else OUTPUT_DIR / "pdf"
     assets_dir = export_root / "assets"
     maps_dir = assets_dir / "maps"
     poi_dir = assets_dir / "poi"
@@ -272,25 +276,29 @@ def export_pdf(
         shutil.rmtree(maps_dir)
     if poi_dir.exists():
         shutil.rmtree(poi_dir)
-    preview_cache = CACHE_DIR / "location_preview.json"
+    preview_cache = (cache_root if cache_root is not None else CACHE_DIR) / "location_preview.json"
     if preview_cache.exists():
         preview_cache.unlink()
+    forget_preview_cache(preview_cache)
     maps_dir.mkdir(parents=True, exist_ok=True)
     poi_dir.mkdir(parents=True, exist_ok=True)
 
     # Pick the right resolver & map key for screenshots.
+    preview_resolver: (
+        LocationPreviewResolver | AmapLocationPreviewResolver | BaiduPanoramaPreviewResolver | None
+    )
     if provider == "amap":
         preview_resolver = (
-            BaiduPanoramaPreviewResolver(settings.BAIDU_MAPS_AK)
+            BaiduPanoramaPreviewResolver(settings.BAIDU_MAPS_AK, cache_path=preview_cache)
             if settings.has_baidu_panorama_key
-            else AmapLocationPreviewResolver(settings.AMAP_SERVICE_KEY)
+            else AmapLocationPreviewResolver(settings.AMAP_SERVICE_KEY, cache_path=preview_cache)
             if settings.has_amap_key
             else None
         )
         map_screenshot_key = settings.AMAP_JS_KEY
     else:
         preview_resolver = (
-            LocationPreviewResolver(settings.GOOGLE_MAPS_API_KEY)
+            LocationPreviewResolver(settings.GOOGLE_MAPS_API_KEY, cache_path=preview_cache)
             if settings.GOOGLE_MAPS_API_KEY
             else None
         )
@@ -355,7 +363,10 @@ def export_pdf(
     }
     render_spec_path.write_text(json.dumps(render_spec, indent=2), encoding="utf-8")
 
-    _run_pdf_renderer(render_spec_path, map_screenshot_key, provider)
+    if web_root is None:
+        _run_pdf_renderer(render_spec_path, map_screenshot_key, provider)
+    else:
+        _run_pdf_renderer(render_spec_path, map_screenshot_key, provider, web_root=web_root)
     return PdfExportResult(pdf_path=pdf_path, html_path=html_path, assets_dir=assets_dir)
 
 
@@ -363,8 +374,10 @@ def _run_pdf_renderer(
     render_spec_path: Path,
     map_key: str,
     provider: Literal["google", "amap"] = "google",
+    *,
+    web_root: Path | None = None,
 ) -> None:
-    script = Path("web") / "scripts" / "render-pdf.mjs"
+    script = (web_root if web_root is not None else Path("web")) / "scripts" / "render-pdf.mjs"
     if not script.exists():
         raise FileNotFoundError(f"PDF renderer script not found: {script}")
     node = shutil.which("node")
