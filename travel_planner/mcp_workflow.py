@@ -47,6 +47,10 @@ _TELEPORT: frozenset[TransitMode] = frozenset(
 _ENDPOINT_TOLERANCE: float = 0.05
 # Server-owned item geometry: only routes refresh/backfill may write these.
 _ROUTE_FIELDS: tuple[str, ...] = ("polyline", "waypoints", "distance_meters", "duration_seconds")
+# An endpoint place that moves farther than this between revisions invalidates the
+# geometry of every leg and implicit connection that starts or ends there; smaller
+# moves (re-geocoding jitter) keep it.
+MOVED_PLACE_METERS: float = 25.0
 
 
 class WorkflowError(ValueError):
@@ -763,13 +767,46 @@ def _leg_signature(item: Item) -> tuple[ItemType, TransitMode | None, str | None
     return (item.type, item.mode, item.from_place_id, item.to_place_id)
 
 
+def moved_places(current: DraftTrip, proposed: DraftTrip) -> set[str]:
+    """Ids of places whose coordinates moved more than :data:`MOVED_PLACE_METERS`.
+
+    A place that gains, loses or changes its coordinates by more than the
+    threshold (for example an approximate rental pin replaced by the booked
+    address) makes every route computed to or from it stale. Places that are
+    new or removed are not reported: legs to them are new or re-pointed anyway.
+
+    Args:
+        current (DraftTrip): The currently published revision.
+        proposed (DraftTrip): The client-supplied replacement.
+
+    Returns:
+        set[str]: Place ids whose geometry must be recomputed.
+    """
+    moved: set[str] = set()
+    place_id: str
+    place: Place
+    for place_id, place in proposed.places.items():
+        before: Place | None = current.places.get(place_id)
+        if before is None:
+            continue
+        distance: float | None = _haversine_meters(before, place)
+        if distance is None:
+            if (before.lat, before.lng) != (place.lat, place.lng):
+                moved.add(place_id)
+        elif distance > MOVED_PLACE_METERS:
+            moved.add(place_id)
+    return moved
+
+
 def carry_server_routes(current: DraftTrip, proposed: DraftTrip) -> DraftTrip:
     """Return ``proposed`` with route geometry copied from ``current``.
 
     Route geometry is written only by the server's refresh/backfill path. A
     client edit keeps an item's previous geometry while its leg (type, mode,
-    endpoints) is unchanged; a new or re-pointed leg starts without geometry.
-    The implicit-connection ``route_cache`` is always the current one.
+    endpoints) is unchanged and neither endpoint place moved; a new or
+    re-pointed leg, or one whose endpoint place moved more than
+    :data:`MOVED_PLACE_METERS`, starts without geometry. The implicit-connection
+    ``route_cache`` is the current one minus entries touching a moved place.
 
     Args:
         current (DraftTrip): The currently published revision.
@@ -779,6 +816,7 @@ def carry_server_routes(current: DraftTrip, proposed: DraftTrip) -> DraftTrip:
         DraftTrip: A new draft; neither input is mutated.
     """
     previous: dict[str, DraftItem] = {item.id: item for day in current.days for item in day.items}
+    moved: set[str] = moved_places(current, proposed)
     days: list[DraftDay] = []
     day: DraftDay
     for day in proposed.days:
@@ -786,7 +824,11 @@ def carry_server_routes(current: DraftTrip, proposed: DraftTrip) -> DraftTrip:
         item: DraftItem
         for item in day.items:
             prior: DraftItem | None = previous.get(item.id)
-            keep: bool = prior is not None and _leg_signature(prior) == _leg_signature(item)
+            keep: bool = (
+                prior is not None
+                and _leg_signature(prior) == _leg_signature(item)
+                and not {item.from_place_id, item.to_place_id} & moved
+            )
             source: DraftItem | None = prior if keep else None
             update: dict[str, Any] = {
                 field: (
@@ -799,7 +841,9 @@ def carry_server_routes(current: DraftTrip, proposed: DraftTrip) -> DraftTrip:
             items.append(item.model_copy(update=update, deep=True))
         days.append(day.model_copy(update={"items": items}))
     route_cache: dict[str, CachedRoute] = {
-        key: value.model_copy() for key, value in current.route_cache.items()
+        key: value.model_copy()
+        for key, value in current.route_cache.items()
+        if not set(key.split("->")) & moved
     }
     return proposed.model_copy(update={"days": days, "route_cache": route_cache}, deep=True)
 
