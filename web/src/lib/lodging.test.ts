@@ -5,19 +5,19 @@ import type { Trip } from "./types";
 
 const trip = {
   bases: [
-    { name: "妹妹家", nights: ["2026-10-10"], place_ref: "sister-home" },
+    { name: "民宿", nights: ["2026-10-10"], place_ref: "guesthouse" },
     {
-      name: "HIE West LA",
+      name: "Hotel B",
       nights: ["2026-10-11", "2026-10-12"],
-      place_ref: "hie-westla",
+      place_ref: "hotel-b",
     },
   ],
 } as unknown as Trip;
 
 describe("lodgingForNight", () => {
   it("returns the base that claims the night", () => {
-    expect(lodgingForNight(trip, "2026-10-12")?.place_ref).toBe("hie-westla");
-    expect(lodgingForNight(trip, "2026-10-10")?.name).toBe("妹妹家");
+    expect(lodgingForNight(trip, "2026-10-12")?.place_ref).toBe("hotel-b");
+    expect(lodgingForNight(trip, "2026-10-10")?.name).toBe("民宿");
   });
 
   it("returns null for nights without lodging, such as the last day", () => {

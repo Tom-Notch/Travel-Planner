@@ -15,7 +15,7 @@ from tests.unit.plan_fixtures import PlanWorkspace
 from travel_planner import cli
 from travel_planner.identity_gate import TAILSCALE_LOGIN_HEADER
 
-TOM: str = "tom.notch@starlife.ai"
+TRAVELER: str = "traveler@example.com"
 ALLOWLIST_ENV: str = "TRAVEL_PLANNER_ALLOWED_TAILSCALE_LOGINS"
 
 
@@ -162,16 +162,16 @@ def test_allowed_login_starts_only_after_the_gate_self_test(
         uvicorn_run (UvicornRecorder): Captured uvicorn call.
     """
     result: Result = invoke(
-        "--port", "18788", "--no-reload", "--allowed-tailscale-login", " Tom.Notch@Starlife.AI "
+        "--port", "18788", "--no-reload", "--allowed-tailscale-login", " Traveler@Example.COM "
     )
     assert result.exit_code == 0, result.output
-    assert f"tailnet identity gate enforcing; allowed: {TOM}" in flat(result)
-    assert os.environ[ALLOWLIST_ENV] == TOM
+    assert f"tailnet identity gate enforcing; allowed: {TRAVELER}" in flat(result)
+    assert os.environ[ALLOWLIST_ENV] == TRAVELER
     served: object = uvicorn_run.app
     assert isinstance(served, FastAPI)
     client: TestClient = TestClient(served)
     assert client.get("/api/health").status_code == 403
-    assert client.get("/api/health", headers={TAILSCALE_LOGIN_HEADER: TOM}).status_code == 200
+    assert client.get("/api/health", headers={TAILSCALE_LOGIN_HEADER: TRAVELER}).status_code == 200
 
 
 def test_repeated_logins_replace_the_environment_allowlist(
@@ -183,23 +183,23 @@ def test_repeated_logins_replace_the_environment_allowlist(
         uvicorn_run (UvicornRecorder): Captured uvicorn call.
         monkeypatch (pytest.MonkeyPatch): Fixture for the environment.
     """
-    monkeypatch.setenv(ALLOWLIST_ENV, "someone.else@starlife.ai")
+    monkeypatch.setenv(ALLOWLIST_ENV, "someone.else@example.com")
     result: Result = invoke(
         "--no-reload",
         "--allowed-tailscale-login",
-        TOM,
+        TRAVELER,
         "--allowed-tailscale-login",
-        "partner@starlife.ai",
+        "partner@example.com",
     )
     assert result.exit_code == 0, result.output
-    assert os.environ[ALLOWLIST_ENV] == f"partner@starlife.ai,{TOM}"
+    assert os.environ[ALLOWLIST_ENV] == f"partner@example.com,{TRAVELER}"
     served: object = uvicorn_run.app
     assert isinstance(served, FastAPI)
     client: TestClient = TestClient(served)
     login: str
-    for login in (TOM, "partner@starlife.ai"):
+    for login in (TRAVELER, "partner@example.com"):
         assert client.get("/api/health", headers={TAILSCALE_LOGIN_HEADER: login}).status_code == 200
-    stranger: dict[str, str] = {TAILSCALE_LOGIN_HEADER: "someone.else@starlife.ai"}
+    stranger: dict[str, str] = {TAILSCALE_LOGIN_HEADER: "someone.else@example.com"}
     assert client.get("/api/health", headers=stranger).status_code == 403
 
 
@@ -212,13 +212,13 @@ def test_environment_allowlist_is_self_tested_with_reload(
         uvicorn_run (UvicornRecorder): Captured uvicorn call.
         monkeypatch (pytest.MonkeyPatch): Fixture for the environment.
     """
-    monkeypatch.setenv(ALLOWLIST_ENV, f" {TOM.upper()} ")
+    monkeypatch.setenv(ALLOWLIST_ENV, f" {TRAVELER.upper()} ")
     result: Result = invoke()
     assert result.exit_code == 0, result.output
     assert "gate enforcing" in flat(result)
     assert uvicorn_run.app == "travel_planner.server:app"
     assert uvicorn_run.options["reload"] is True
-    assert os.environ[ALLOWLIST_ENV] == TOM
+    assert os.environ[ALLOWLIST_ENV] == TRAVELER
 
 
 def test_refuses_to_start_when_the_gate_does_not_enforce(
@@ -242,7 +242,7 @@ def test_refuses_to_start_when_the_gate_does_not_enforce(
         return application
 
     monkeypatch.setattr("travel_planner.server.create_app", ungated_app)
-    result: Result = invoke("--no-reload", "--allowed-tailscale-login", TOM)
+    result: Result = invoke("--no-reload", "--allowed-tailscale-login", TRAVELER)
     assert result.exit_code == 1
     assert uvicorn_run.calls == []
     output: str = flat(result)
@@ -253,7 +253,7 @@ def test_refuses_to_start_when_the_gate_does_not_enforce(
 NON_LOOPBACK_HOSTS: tuple[str, ...] = (
     "0.0.0.0",  # noqa: S104 - the bind address the gate must refuse
     "100.101.102.103",
-    "tom-mbp.example.ts.net",
+    "laptop.example.ts.net",
 )
 
 
@@ -265,7 +265,7 @@ def test_refuses_the_gate_on_a_non_loopback_host(uvicorn_run: UvicornRecorder, h
         uvicorn_run (UvicornRecorder): Captured uvicorn call.
         host (str): Non-loopback bind address.
     """
-    result: Result = invoke("--host", host, "--allowed-tailscale-login", TOM)
+    result: Result = invoke("--host", host, "--allowed-tailscale-login", TRAVELER)
     assert result.exit_code == 1
     assert uvicorn_run.calls == []
     assert f"--host {host} is not a loopback address" in flat(result)
