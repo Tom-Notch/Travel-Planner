@@ -68,7 +68,8 @@ PIPELINE_WORKFLOW: str = """Travel planning workflow
    untouched fields. Missing routes are permitted in drafts; plan_validate reports them.
    Route geometry is server-owned: plan_replace_draft ignores route_cache and item
    polyline/waypoints/distance_meters/duration_seconds, keeping the current revision's
-   values while a leg's type, mode and endpoints are unchanged (a changed leg loses them).
+   values while a leg's type, mode and endpoints are unchanged (a changed leg loses them,
+   as does every leg and cached connection at a place whose pin moved more than 25 m).
    Lodging: every night needs a base with nights + place_ref, and every day must
    start at last night's lodging and end at tonight's (plan_validate reports
    both). plan_anchor_lodging inserts the missing departure/return legs; do not

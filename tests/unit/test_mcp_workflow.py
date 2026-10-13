@@ -284,6 +284,41 @@ def test_replace_carries_server_routes_and_drops_them_for_changed_legs(tmp_path:
     assert not moved.validation.render_ready
 
 
+def test_replace_drops_geometry_when_an_endpoint_place_moves(tmp_path: Path) -> None:
+    """Re-route legs and connections whose endpoint place moved (e.g. a pin refined after booking).
+
+    Args:
+        tmp_path (Path): Pytest temporary workspace.
+    """
+    routed: str = polyline.encode([(40.44, -79.95), (40.45, -79.96)])
+    seeded: dict[str, Any] = draft_payload()
+    seeded["days"][0]["items"][1]["polyline"] = routed
+    seeded["days"][0]["items"].append({"id": "third", "title": "Museum", "place_id": "museum"})
+    seeded["bases"][0]["place_ref"] = "museum"
+    snapshot: Path = tmp_path / "plans" / "snapshots" / "offline-trip"
+    write_trip(DraftTrip.model_validate(seeded), snapshot)
+    cache: dict[str, dict[str, str]] = {
+        "park->museum": {"polyline": polyline.encode([(40.45, -79.96), (40.44, -79.95)])}
+    }
+    (snapshot / "route_cache.json").write_text(json.dumps(cache), encoding="utf-8")
+    store: DraftStore = DraftStore(tmp_path)
+    view: PlanView = store.get("offline-trip")
+    nudged: dict[str, Any] = view.draft.model_dump(mode="json")
+    nudged["places"]["park"]["lat"] = 40.4501  # about 11 m: same place, geometry kept
+    kept: PlanView = store.replace("offline-trip", view.revision, DraftTrip.model_validate(nudged))
+    assert kept.draft.days[0].items[1].polyline == routed
+    assert set(kept.draft.route_cache) == {"park->museum"}
+    moved: dict[str, Any] = kept.draft.model_dump(mode="json")
+    moved["places"]["park"]["lat"] = 40.4515  # about 170 m: the leg and connection are stale
+    replaced: PlanView = store.replace(
+        "offline-trip", kept.revision, DraftTrip.model_validate(moved)
+    )
+    assert replaced.draft.days[0].items[1].polyline is None
+    assert replaced.draft.days[0].items[1].distance_meters is None
+    assert replaced.draft.route_cache == {}
+    assert not replaced.validation.render_ready
+
+
 def test_waypoint_only_and_unrelated_transit_do_not_claim_readiness() -> None:
     payload: dict[str, Any] = draft_payload()
     payload["days"][0]["items"][1]["waypoints"] = [(40.44, -79.95), (40.45, -79.96)]

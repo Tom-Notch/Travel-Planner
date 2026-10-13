@@ -44,7 +44,10 @@ Notability copies and annotations are not included in this repository.
   `route_cache` and item `polyline`, `waypoints`, `distance_meters` and
   `duration_seconds`; it carries them over from the current revision while a
   leg's type, mode and endpoints are unchanged, and drops them for a changed or
-  new leg. Only `routes_refresh` (or a legacy snapshot's backfilled files) can
+  new leg. Moving a place's coordinates more than `MOVED_PLACE_METERS` (25 m)
+  also drops the geometry of every leg and cached connection that starts or ends
+  there, so refining a pin (for example to a booked address) re-routes its legs.
+  Only `routes_refresh` (or a legacy snapshot's backfilled files) can
   supply them, so a model cannot make a straight line look routed.
 - Provider availability describes capability or credential presence, never
   credential values. The host cannot create authorization by supplying a
