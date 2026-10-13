@@ -43,6 +43,7 @@ const zh = {
 
   // Day card
   "day.noItems": "今天还没有安排 —— 让 agent 加点吧。",
+  "lodging.tonight": "今晚住",
 
   // Transit mode labels
   "transit.walk": "步行",
@@ -145,6 +146,7 @@ const en: Record<MessageKey, string> & {
   "theme.dark": "Dark",
 
   "day.noItems": "No items yet — ask the agent to add some.",
+  "lodging.tonight": "Tonight",
 
   "transit.walk": "Walk",
   "transit.drive": "Drive",

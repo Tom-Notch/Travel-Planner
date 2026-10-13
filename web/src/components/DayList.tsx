@@ -1,5 +1,6 @@
 import { DayCard } from "./DayCard";
 import { useI18n } from "@/lib/i18n";
+import { lodgingForNight } from "@/lib/lodging";
 import type { Trip } from "@/lib/types";
 
 interface Props {
@@ -24,7 +25,13 @@ export function DayList({ trip }: Props) {
         </p>
       </header>
       {trip.days.map((day, i) => (
-        <DayCard key={day.date} day={day} index={i} places={trip.places} />
+        <DayCard
+          key={day.date}
+          day={day}
+          index={i}
+          places={trip.places}
+          lodging={lodgingForNight(trip, day.date)}
+        />
       ))}
     </div>
   );

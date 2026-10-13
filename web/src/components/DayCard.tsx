@@ -2,7 +2,7 @@ import { motion, AnimatePresence } from "framer-motion";
 
 import { ItineraryItem } from "./ItineraryItem";
 import { useI18n } from "@/lib/i18n";
-import type { Day, Item, Place } from "@/lib/types";
+import type { Base, Day, Item, Place } from "@/lib/types";
 import { cn, colorForDay, formatDate, formatDuration } from "@/lib/utils";
 import { useUIStore } from "@/stores/ui";
 
@@ -10,6 +10,8 @@ interface Props {
   day: Day;
   index: number;
   places: Record<string, Place>;
+  /** Where the night starting this day is spent; null on the last day. */
+  lodging?: Base | null;
 }
 
 function itemDurationMinutes(item: Item): number {
@@ -59,7 +61,7 @@ function computeTransitTotals(items: Item[]): TransitTotals {
   return { drivingMin, ferryMin, flightMin, walkingMin, otherTransitMin };
 }
 
-export function DayCard({ day, index, places }: Props) {
+export function DayCard({ day, index, places, lodging = null }: Props) {
   const { expandedDayDate, setExpandedDay } = useUIStore();
   const { t, tCount, loc } = useI18n();
   const isExpanded = expandedDayDate === day.date;
@@ -98,6 +100,14 @@ export function DayCard({ day, index, places }: Props) {
             {day.title && (
               <div className="text-sm font-medium text-zinc-800 dark:text-zinc-200 truncate">
                 {loc(day.title, day.title_en)}
+              </div>
+            )}
+            {lodging && (
+              <div
+                className="truncate text-xs text-zinc-600 dark:text-zinc-400"
+                title={t("lodging.tonight")}
+              >
+                🛏 {t("lodging.tonight")}：{loc(lodging.name, lodging.name_en)}
               </div>
             )}
             <div className="text-xs text-zinc-500 flex items-center flex-wrap gap-x-1.5">
