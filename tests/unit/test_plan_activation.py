@@ -15,6 +15,7 @@ import yaml
 from click.testing import Result
 from typer.testing import CliRunner
 
+from travel_planner import pdf_artifacts
 from travel_planner.cli import app
 from travel_planner.config import Settings
 from travel_planner.mcp_workflow import CachedRoute, DraftTrip, PlanView, WorkflowError
@@ -112,12 +113,13 @@ def straight_route(
 
 
 @pytest.fixture
-def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pdf_renderer: list[Path]) -> Path:
     """Create an explicit workspace with fixture credentials and a stub UI build.
 
     Args:
         tmp_path (Path): Per-test temporary directory.
         monkeypatch (pytest.MonkeyPatch): Environment patcher.
+        pdf_renderer: Network-free guidebook renderer double.
 
     Returns:
         Path: Absolute workspace root.
@@ -174,7 +176,9 @@ def test_activate_copies_artifact_and_switches_pointer(workspace: Path) -> None:
     assert result.snapshot_directory == str(target)
     assert result.previous_active == "older"
     assert result.active_plan_changed
-    assert not result.network_access
+    assert result.network_access
+    assert result.pdf_exports is not None
+    assert result.pdf_exports.locales == {"zh": "ready", "en": "ready"}
     assert current_snapshot_name(workspace / "plans") == "trip"
     marker: dict[str, Any] = json.loads((target / ACTIVATION_MARKER).read_text(encoding="utf-8"))
     assert marker["revision"] == revision
@@ -205,6 +209,52 @@ def test_reactivation_replaces_only_activation_owned_snapshot(workspace: Path) -
     assert load_trip(target).metadata.title == "Renamed trip"
     marker: dict[str, Any] = json.loads((target / ACTIVATION_MARKER).read_text(encoding="utf-8"))
     assert marker["revision"] == second
+
+
+def test_final_activation_prepares_after_publication_and_reports_failure(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, pdf_renderer: list[Path]
+) -> None:
+    """The workflow tail sees the final active source, not an intermediate draft.
+
+    Args:
+        workspace: Routed draft workspace.
+        monkeypatch: Wrap only the expensive renderer.
+        pdf_renderer: Synthetic renderer call paths.
+    """
+    original = pdf_artifacts.export_pdf
+    pipeline = PlanPipeline(workspace, allow_network=True, route_fetcher=straight_route)
+    revision = routed_revision(pipeline, two_stop_draft())
+
+    def render(source: Path, **kwargs: Any) -> Any:
+        """Assert publication precedes rendering and fail English explicitly.
+
+        Args:
+            source: Frozen source of the published final revision.
+            **kwargs: Existing exporter options.
+
+        Returns:
+            Synthetic Chinese guidebook.
+
+        Raises:
+            RuntimeError: Simulated English render failure.
+        """
+        assert current_snapshot_name(workspace / "plans") == "trip"
+        assert load_trip(source).metadata.title == "Fixture trip"
+        if kwargs["locale"] == "en":
+            raise RuntimeError("private-provider-error")
+        return original(source, **kwargs)
+
+    monkeypatch.setattr(pdf_artifacts, "export_pdf", render)
+    result = pipeline.plan_activate("trip", revision)
+    assert result.pdf_exports is not None
+    assert result.pdf_exports.locales == {"zh": "ready", "en": "failed"}
+    assert current_snapshot_name(workspace / "plans") == "trip"
+    assert "private-provider-error" not in result.model_dump_json()
+    monkeypatch.setattr(pdf_artifacts, "export_pdf", original)
+    recovered = pipeline.plan_activate("trip", revision)
+    assert recovered.pdf_exports is not None
+    assert recovered.pdf_exports.locales == {"zh": "ready", "en": "ready"}
+    assert len(pdf_renderer) == 2
 
 
 def test_activation_refuses_hand_maintained_snapshot(workspace: Path) -> None:

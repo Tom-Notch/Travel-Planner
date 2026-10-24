@@ -129,12 +129,22 @@ When the user says _"plan my trip"_ / _"add a museum to day 2"_ / _"what's the g
    the overview and each day when `GOOGLE_MAPS_API_KEY` is set, plus optional
    Street View POI thumbnails.
 
-   The webpage's **PDF** button calls the same exporter, in the active UI language
-   (`zh` / `en`), on desktop and mobile. Reuse this A4 layout rather than creating a
-   separate web-only print format. `GET /api/export/pdf?locale=...&revision=...`
-   pins the displayed source and returns a native PDF attachment; the CLI accepts
+   The workflow's final `plan_activate` prebuilds BOTH `zh` and `en` PDF files using
+   the same exporter, after all content edits/translations and validation. With
+   MCP `--allow-network`, it returns after preparation; inspect `pdf_exports.locales`
+   for ready/failed. Offline activation skips missing exports without provider
+   calls. Retrying activation reuses ready languages and retries missing/failed
+   ones. The webpage's desktop/mobile **PDF** action only downloads the prebuilt
+   current revision in the active UI language. Neither the download GET nor
+   `/api/export/pdf/status` compiles or queues work. Do not introduce JIT rendering.
+   Reuse this A4 layout rather than creating a separate web-only print format.
+   `GET /api/export/pdf?locale=...&revision=...` returns a revision-pinned native
+   PDF attachment; the CLI accepts
    `--locale`. Populate authored `*_en` fields when preparing bilingual trip content;
    export selects them deterministically and falls back to original text when absent.
+   Artifacts live outside the snapshot under `plans/exports/pdf/`; bump
+   `PDF_FORMAT_VERSION` if a template/exporter change must invalidate the same
+   source revision. Do not delete ready files after downloads.
 
 ### Edit phase (the killer feature)
 
@@ -156,6 +166,13 @@ When the user asks to add/move/remove items:
 1. **Surface conflicts.** After every write, run `travel_planner.time_engine`
    on the affected day and tell the user about overlaps or sub-30min
    transit-not-feasible windows.
+
+1. **Finalize the complete update once.** For orchestrated drafts, finish edits
+   and authored translations, then run `plan_check_execution` / `plan_validate`
+   and `plan_activate` at the current revision. Final activation is also the
+   bilingual PDF preparation step; do not render on each intermediate edit or on
+   a download click. Direct YAML/legacy edits are not a finalized draft workflow
+   and do not automatically regenerate guidebooks.
 
 ### What-if scenarios
 

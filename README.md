@@ -107,7 +107,24 @@ does not call a translation service or rewrite the trip.
 The browser handles the PDF natively: desktop browsers download it; mobile browsers
 can download, preview, save to Files, or share using their own PDF controls. The
 planner stays open. The download is private, revision-pinned and protected by the
-same tailnet identity gate. Concurrent requests use separate disposable artifacts.
+same tailnet identity gate.
+
+PDFs are **not compiled when you click**. At the end of the orchestration workflow,
+after all edits, translations and validation, `plan_activate` publishes the final
+snapshot and prebuilds **both Chinese and English** guidebooks before returning.
+The button shows preparation/readiness and downloads the matching prebuilt file.
+Switching language does not start another render. Files persist across server
+restarts in `plans/exports/pdf/<format-version>/<content-revision>/`, outside the
+hashed source snapshot. Repeating activation reuses ready files; a new content
+revision must prepare new files and never falls back to an older guidebook.
+
+Preparation follows the MCP server's existing `--allow-network` policy, because
+maps/previews use providers. Offline activation still publishes the plan but marks
+missing exports `network_disabled`. Check `pdf_exports.locales` in the activation
+result; a failed language does not undo the plan or the other language. Retry
+activation to prepare it again. Status/download GETs are read-only: neither can
+start rendering or enqueue work. Legacy snapshots or direct YAML edits need final
+activation through the draft workflow before their new revision has a download.
 
 PDF generation runs on the server, which needs Node and the existing Playwright
 Chromium installation (`cd web && npx playwright install chromium`). No PDF library,

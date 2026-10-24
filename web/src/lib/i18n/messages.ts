@@ -36,7 +36,11 @@ const zh = {
   // Controls
   "control.language": "语言",
   "export.pdf": "导出中文 PDF",
-  "export.hint": "按当前语言导出行程指南；在新标签页下载或预览 PDF",
+  "export.hint": "下载已生成的中文行程指南；在新标签页下载或预览 PDF",
+  "export.preparing": "PDF 准备中",
+  "export.missing": "PDF 未就绪",
+  "export.failed": "PDF 准备失败",
+  "export.unavailable": "PDF 状态不可用",
   "control.mapProvider": "地图",
   "control.theme": "主题",
   "theme.light": "浅色",
@@ -158,8 +162,12 @@ const en: Record<MessageKey, string> & {
 
   "control.language": "Language",
   "export.pdf": "Export English PDF",
+  "export.preparing": "Preparing PDF",
+  "export.missing": "PDF not ready",
+  "export.failed": "PDF preparation failed",
+  "export.unavailable": "PDF status unavailable",
   "export.hint":
-    "Export the guidebook in the current language; download or preview in a new tab",
+    "Download the prebuilt English guidebook; download or preview in a new tab",
   "control.mapProvider": "Map",
   "control.theme": "Theme",
   "theme.light": "Light",
