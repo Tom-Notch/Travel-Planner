@@ -150,24 +150,45 @@ class JevDecisions:
                 probabilities = {
                     int(key): float(value) for key, value in answer.probabilities.items()
                 }
+                # Live Jev responses round each probability and the score to two
+                # decimals independently. Three probabilities can accumulate
+                # 3 * .005 error; their weighted mean plus the rounded score can
+                # differ by (0 + 1 + 2) * .005 + .005. Preserve the returned
+                # values rather than inventing precision by renormalizing them.
+                rounding_error = 0.005
                 if (
                     set(probabilities) != {0, 1, 2}
                     or any(
                         not math.isfinite(value) or not 0 <= value <= 1
                         for value in probabilities.values()
                     )
-                    or not math.isclose(sum(probabilities.values()), 1, abs_tol=1e-3)
+                    or not math.isclose(
+                        sum(probabilities.values()),
+                        1,
+                        rel_tol=0,
+                        abs_tol=3 * rounding_error + 1e-12,
+                    )
                 ):
                     raise ValueError("invalid score distribution")
                 expected: float = sum(
                     level * probability for level, probability in probabilities.items()
                 )
-                if not math.isclose(float(answer.score), expected, abs_tol=1e-3):
+                score = float(answer.score)
+                if (
+                    not math.isfinite(score)
+                    or not 0 <= score <= 2
+                    or not math.isclose(
+                        score,
+                        expected,
+                        rel_tol=0,
+                        abs_tol=4 * rounding_error + 1e-12,
+                    )
+                ):
                     raise ValueError("score does not match distribution")
                 results.append(
                     SemanticScore(
                         candidate_id=candidate.id,
-                        utility=expected / 2,
+                        utility=score / 2,
                         confidence=answer.confidence,
                         probabilities=probabilities,
                     )

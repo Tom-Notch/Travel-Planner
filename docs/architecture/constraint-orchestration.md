@@ -119,6 +119,38 @@ credentials remain server-side; network inference is explicit. A deterministic
 backend makes controlled tests independent of model access. Synthetic tests are
 not evidence of Jev or any live weak model's performance.
 
+Jev's returned score is normalized from its 0..2 rubric to utility 0..1.
+Live `jev-1.14.0` responses independently round probabilities and scores to two
+decimal places. Validation allows only the accumulated rounding error (0.015
+for three probabilities and 0.020 for their weighted mean versus score), while
+still rejecting nonfinite, out-of-range, missing-level or inconsistent outputs.
+Returned probabilities remain unchanged; utility uses the provider's score,
+not a reconstructed higher-precision estimate.
+
+### Credential routing and explicit live verification
+
+Keep `TYPESAFE_API_KEY` in the server environment, never in model tool arguments.
+On macOS a credential stored under Keychain service `OpenClaw TypeSafe API`,
+account `api-key`, can be injected only for the child command:
+
+```bash
+conda activate travel-planner
+TYPESAFE_API_KEY="$(security find-generic-password -s 'OpenClaw TypeSafe API' -a api-key -w)" \
+  python -m tests.integration.jev_probe \
+  --output plans/output/validation/jev-live-smoke.json
+```
+
+Use the same environment injection when starting `travel-planner-mcp` with an
+explicit workspace and `--allow-network`. Do not enable shell tracing or print
+the environment. No credential file or service configuration change is needed.
+
+The explicit probe sends synthetic descriptions only. It checks direct scoring,
+reversed preferences, MCP tool discovery and scoring through an actual stdio
+subprocess pinned to this checkout, plus rejection when server network access
+is disabled. It writes credential-free observations and never activates a plan.
+It is not collected by ordinary pytest, and is not an end-to-end trip-quality,
+route, price, availability or weak-model benchmark.
+
 ## Acceptance
 
 1. A disordered, minimally capable candidate-proposing host completes a known

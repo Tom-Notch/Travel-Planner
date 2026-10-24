@@ -35,13 +35,25 @@ def candidates() -> list[VisitCandidate]:
 class FixtureClient:
     """SDK-shaped double with inspectable atomic questions; no model inference."""
 
-    def __init__(self, fail: bool = False) -> None:
+    def __init__(
+        self,
+        fail: bool = False,
+        *,
+        score: float = 2.0,
+        probabilities: dict[int, float] | None = None,
+    ) -> None:
         """Set whether to simulate a credential-bearing provider error.
 
         Args:
             fail: Trigger the redaction path.
+            score: Provider's returned score, independently rounded.
+            probabilities: Provider's displayed level probabilities.
         """
         self.fail = fail
+        self.score = score
+        self.probabilities = (
+            probabilities if probabilities is not None else {0: 0.0, 1: 0.0, 2: 1.0}
+        )
         self.questions: dict[str, Any] = {}
 
     def system_one(self, *, state: dict[str, Any], questions: dict[str, Any]) -> Any:
@@ -61,7 +73,7 @@ class FixtureClient:
             model="fixture-jev",
             scores={
                 key: SimpleNamespace(
-                    score=2.0, confidence=1.0, probabilities={0: 0.0, 1: 0.0, 2: 1.0}
+                    score=self.score, confidence=1.0, probabilities=self.probabilities
                 )
                 for key in questions
             },
@@ -102,3 +114,48 @@ def test_jev_requires_server_side_credentials() -> None:
     """Empty credentials do not trigger a remote request."""
     with pytest.raises(ValueError, match="jev_credentials_missing"):
         JevDecisions("")
+
+
+@pytest.mark.parametrize(
+    ("score", "probabilities"),
+    [
+        (1.98, {0: 0.0, 1: 0.01, 2: 0.99}),
+        (0.01, {0: 1.0, 1: 0.0, 2: 0.0}),
+        (0.86, {0: 0.16, 1: 0.81, 2: 0.03}),
+        (0.99, {0: 0.33, 1: 0.33, 2: 0.33}),
+        (1.00, {0: 0.33, 1: 0.34, 2: 0.34}),
+    ],
+)
+def test_jev_accepts_independently_rounded_scores(
+    score: float, probabilities: dict[int, float]
+) -> None:
+    """Keep provider scores and probabilities without manufacturing extra precision."""
+    pytest.importorskip("typesafe_sdk")
+    client = FixtureClient(score=score, probabilities=probabilities)
+    result = JevDecisions("fixture-only", client=client).score("museum lover", candidates())
+    assert all(answer.utility == score / 2 for answer in result.scores)
+    assert all(answer.probabilities == probabilities for answer in result.scores)
+
+
+@pytest.mark.parametrize(
+    ("score", "probabilities"),
+    [
+        (1.5, {0: 0.0, 1: 0.01, 2: 0.99}),
+        (1.0, {0: 0.3, 1: 0.3, 2: 0.3}),
+        (2.01, {0: 0.0, 1: 0.0, 2: 1.0}),
+        (-0.01, {0: 1.0, 1: 0.0, 2: 0.0}),
+        (float("nan"), {0: 0.0, 1: 0.0, 2: 1.0}),
+        (float("inf"), {0: 0.0, 1: 0.0, 2: 1.0}),
+        (1.0, {0: float("nan"), 1: 1.0, 2: 0.0}),
+        (1.0, {0: -0.01, 1: 1.0, 2: 0.01}),
+        (1.0, {0: 0.0, 1: 1.0}),
+    ],
+)
+def test_jev_still_rejects_invalid_or_inconsistent_scores(
+    score: float, probabilities: dict[int, float]
+) -> None:
+    """Rounding compatibility must not admit nonfinite or inconsistent model output."""
+    pytest.importorskip("typesafe_sdk")
+    client = FixtureClient(score=score, probabilities=probabilities)
+    with pytest.raises(ValueError, match="jev_request_failed"):
+        JevDecisions("fixture-only", client=client).score("museum lover", candidates())
