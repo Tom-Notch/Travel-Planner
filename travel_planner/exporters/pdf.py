@@ -23,7 +23,7 @@ from jinja2 import Environment
 
 from travel_planner.config import CACHE_DIR, OUTPUT_DIR, Settings
 from travel_planner.enrichers.amap_directions import wgs84_to_gcj02
-from travel_planner.exporters.locale import PdfLocale, label, localize_trip
+from travel_planner.exporters.locale import PdfLocale, label, localize_trip, preview_message
 from travel_planner.exporters.option_tables import comparison_context, format_money, option_table
 from travel_planner.models import Day, Item, ItemType, Place, Reservation, Trip
 from travel_planner.storage import load_trip
@@ -302,7 +302,7 @@ def export_pdf(
 
     if locale not in ("zh", "en"):
         raise ValueError("PDF locale must be zh or en")
-    trip = localize_trip(load_trip(snapshot_dir), locale)
+    trip = load_trip(snapshot_dir)
     settings = settings or Settings()
     provider = map_provider
 
@@ -355,7 +355,7 @@ def export_pdf(
     # (Google, or Amap without a service key).
     use_static_amap = provider == "amap" and bool(settings.AMAP_SERVICE_KEY)
     map_specs = _build_map_specs(
-        trip,
+        localize_trip(trip, locale),
         maps_dir,
         suffix=".png" if use_static_amap else MAP_SCREENSHOT_SUFFIX,
         locale=locale,
@@ -660,6 +660,7 @@ def _build_html_context(
     Returns:
         Context for the established A4 HTML template.
     """
+    source_places = trip.places
     trip = localize_trip(trip, locale)
     days = []
     for day in trip.days:
@@ -680,6 +681,7 @@ def _build_html_context(
                     preview_resolver,
                     provider=provider,
                     locale=locale,
+                    source_places=source_places,
                 ),
             }
         )
@@ -698,7 +700,11 @@ def _build_html_context(
         "days": days,
         "reservations": _reservation_groups(trip.reservations, locale),
         "place_directory": _place_directory(
-            trip, preview_resolver, provider=provider, locale=locale
+            trip,
+            preview_resolver,
+            provider=provider,
+            locale=locale,
+            source_places=source_places,
         ),
         "budget_total": _format_money(trip.budget.total_ceiling_usd),
         "generated_at": date.today().isoformat(),
@@ -761,6 +767,7 @@ def _poi_image_context(
     | None,
     provider: str = "google",
     locale: PdfLocale = "en",
+    source_places: dict[str, Place] | None = None,
 ) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for place_id in _day_visual_place_ids(day):
@@ -769,7 +776,8 @@ def _poi_image_context(
             continue
         image = poi_images.get(f"{day.date.isoformat()}:{place.id}")
         if image:
-            lookup = preview_resolver.resolve(place) if preview_resolver is not None else None
+            original = source_places.get(place.id, place) if source_places is not None else place
+            lookup = preview_resolver.resolve(original) if preview_resolver is not None else None
             out.append(
                 {
                     "name": place.name,
@@ -784,7 +792,7 @@ def _poi_image_context(
                             else _street_view_click_url(place)
                         )
                     ),
-                    "street_view_note": lookup.message if lookup else None,
+                    "street_view_note": preview_message(lookup.message, locale) if lookup else None,
                     "kind": lookup.kind if lookup else None,
                     "kind_label": _preview_kind_label(lookup.kind, locale) if lookup else None,
                 }
@@ -847,6 +855,7 @@ def _place_directory(
     | None,
     provider: str = "google",
     locale: PdfLocale = "en",
+    source_places: dict[str, Place] | None = None,
 ) -> list[dict[str, Any]]:
     used_ids = {
         item.place_id
@@ -858,7 +867,8 @@ def _place_directory(
     places.sort(key=lambda p: p.name.lower())
     out: list[dict[str, Any]] = []
     for p in places:
-        preview = preview_resolver.resolve(p) if preview_resolver is not None else None
+        original = source_places.get(p.id, p) if source_places is not None else p
+        preview = preview_resolver.resolve(original) if preview_resolver is not None else None
         out.append(
             {
                 "name": p.name,
@@ -871,7 +881,7 @@ def _place_directory(
                     if preview and preview.click_url
                     else (_amap_click_url(p) if provider == "amap" else _street_view_click_url(p))
                 ),
-                "street_view_note": preview.message if preview else None,
+                "street_view_note": preview_message(preview.message, locale) if preview else None,
                 "kind": preview.kind if preview else None,
                 "kind_label": _preview_kind_label(preview.kind, locale) if preview else None,
             }

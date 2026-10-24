@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from travel_planner.exporters.locale import PdfLocale
+from travel_planner.config import Settings
+from travel_planner.exporters import pdf as pdf_module
+from travel_planner.exporters.locale import PREVIEW_MESSAGES, PdfLocale, preview_message
 from travel_planner.exporters.pdf import (
     _STATIC_MAX_MARKERS,
     _STATIC_MAX_PATHS,
@@ -23,6 +27,104 @@ from travel_planner.exporters.pdf import (
 )
 from travel_planner.models import Day, Item, ItemType, Place, TransitMode, Trip, TripMetadata
 from travel_planner.storage import load_trip, write_trip
+from travel_planner.street_view import LocationPreviewResolver
+
+
+@pytest.mark.parametrize("message", list(PREVIEW_MESSAGES))
+def test_preview_messages_follow_export_language(message: str) -> None:
+    """Prevent adapter-owned bilingual or English captions leaking into another locale.
+
+    Args:
+        message: Each fixed preview-adapter caption.
+    """
+    english = preview_message(message, "en")
+    chinese = preview_message(message, "zh")
+    assert english is not None
+    assert chinese is not None
+    assert all(not "\u4e00" <= char <= "\u9fff" for char in english)
+    assert any("\u4e00" <= char <= "\u9fff" for char in chinese)
+
+
+def test_preview_distance_preserves_measurement_when_localized() -> None:
+    """Retain the observed distance, not a translated or invented approximation."""
+    message = (
+        "Street View unavailable at the exact spot; using the nearest available panorama 31 m away."
+    )
+    assert preview_message(message, "zh") == "该位置没有可用街景，改用距离 31 米的最近全景。"
+    assert preview_message(message, "en") == message
+
+
+def test_english_display_never_changes_provider_lookup_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Use source identity for both image retrieval and directory preview resolution.
+
+    Args:
+        tmp_path: Isolated source and export directories.
+        monkeypatch: Replace network/image rendering with observed boundary doubles.
+    """
+    calls: list[str] = []
+
+    class Resolver(LocationPreviewResolver):
+        """Observe source names without contacting a provider."""
+
+        def resolve(self, place: Place) -> None:
+            """Record the source place passed to preview resolution.
+
+            Args:
+                place: Location from the unlocalized source trip.
+
+            Returns:
+                None, because this test does not fetch imagery.
+            """
+            calls.append(place.name)
+
+    def images(trip: Trip, *args: Any, **kwargs: Any) -> dict[str, str]:
+        """Observe the image-fetch boundary without network access.
+
+        Args:
+            trip: Trip supplied for image acquisition.
+            *args: Unused output and resolver arguments.
+            **kwargs: Unused preview-count setting.
+
+        Returns:
+            Empty image mapping for the test renderer.
+        """
+        calls.extend(place.name for place in trip.places.values())
+        return {}
+
+    def render(spec: Path, *args: Any, **kwargs: Any) -> None:
+        """Write a synthetic PDF instead of starting Chromium.
+
+        Args:
+            spec: Renderer specification.
+            *args: Unused provider options.
+            **kwargs: Unused renderer options.
+
+        Returns:
+            None.
+        """
+        output = Path(json.loads(spec.read_text())["pdfPath"])
+        output.write_bytes(b"%PDF-1.7\n%%EOF")
+
+    trip = _sample_trip()
+    trip.places["home"].name = "原始地点"
+    trip.places["home"].name_en = "English display name"
+    source = tmp_path / "source"
+    write_trip(trip, source)
+    monkeypatch.setattr(pdf_module, "LocationPreviewResolver", Resolver)
+    monkeypatch.setattr(pdf_module, "_fetch_poi_images", images)
+    monkeypatch.setattr(pdf_module, "_run_pdf_renderer", render)
+    result = pdf_module.export_pdf(
+        source,
+        settings=Settings(_env_file=None, GOOGLE_MAPS_API_KEY="synthetic"),
+        locale="en",
+        export_root=tmp_path / "output",
+        cache_root=tmp_path / "cache",
+    )
+    assert "原始地点" in calls
+    assert "English display name" not in calls
+    assert "English display name" in result.html_path.read_text()
 
 
 @pytest.mark.parametrize("locale", ["zh", "en"])

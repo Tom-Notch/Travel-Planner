@@ -212,9 +212,7 @@ def comparison_context(
         {
             "cells": [
                 format_option_cell(
-                    row.get(f"{column.key}_en", row.get(column.key))
-                    if locale == "en"
-                    else row.get(column.key),
+                    _localized_value(row, column.key, locale),
                     column.kind,
                     locale,
                 )
@@ -236,3 +234,20 @@ def comparison_context(
         "preview": rows[:preview_rows],
         "rows": rows,
     }
+
+
+def _localized_value(row: dict[str, Any], key: str, locale: PdfLocale) -> Any:
+    """Select a translated cell, falling back for null, empty or whitespace text.
+
+    Args:
+        row: Recorded option row.
+        key: Column key.
+        locale: Requested language.
+
+    Returns:
+        Authored cell value without dropping zero or false values.
+    """
+    translated = row.get(f"{key}_en") if locale == "en" else None
+    if translated is None or isinstance(translated, str) and not translated.strip():
+        return row.get(key)
+    return translated

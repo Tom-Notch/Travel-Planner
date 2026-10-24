@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from pydantic import BaseModel
@@ -9,6 +10,34 @@ from pydantic import BaseModel
 from travel_planner.models import Trip
 
 PdfLocale = Literal["zh", "en"]
+
+PREVIEW_MESSAGES: dict[str, tuple[str, str]] = {
+    "百度全景 / Baidu Panorama": ("百度全景", "Baidu Panorama"),
+    "该地点没有可用百度全景 / No Baidu panorama at this location.": (
+        "该地点没有可用百度全景。",
+        "No Baidu panorama at this location.",
+    ),
+    "高德 POI 照片 / Amap POI photo (Street View unavailable in China).": (
+        "高德地点照片（此处街景不可用）。",
+        "Amap place photo (Street View unavailable in China).",
+    ),
+    "该地点没有高德 POI 照片 / No Amap POI photo for this location.": (
+        "该地点没有高德地点照片。",
+        "No Amap place photo for this location.",
+    ),
+    "Street View unavailable at the exact spot; using a Google Place photo.": (
+        "该位置没有可用街景，改用 Google 地点照片。",
+        "Street View unavailable at the exact spot; using a Google Place photo.",
+    ),
+    "Street View and Google Place photos are unavailable near this location.": (
+        "该位置附近没有可用街景或 Google 地点照片。",
+        "Street View and Google Place photos are unavailable near this location.",
+    ),
+    "Street View unavailable at the exact spot; using the nearest available panorama.": (
+        "该位置没有可用街景，改用最近的全景。",
+        "Street View unavailable at the exact spot; using the nearest available panorama.",
+    ),
+}
 
 ZH_LABELS: dict[str, str] = {
     "Travel Planner Guidebook": "旅行行程指南",
@@ -76,6 +105,29 @@ def label(text: str, locale: PdfLocale) -> str:
         Localized label, preserving proper names and unknown labels.
     """
     return ZH_LABELS.get(text, text) if locale == "zh" else text
+
+
+def preview_message(message: str | None, locale: PdfLocale) -> str | None:
+    """Localize fixed provider-adapter captions without translating arbitrary user text.
+
+    Args:
+        message: Existing preview resolver message.
+        locale: Requested language.
+
+    Returns:
+        Language-specific caption with any measured panorama distance preserved.
+    """
+    if message in PREVIEW_MESSAGES:
+        return PREVIEW_MESSAGES[message][0 if locale == "zh" else 1]
+    if message and locale == "zh":
+        match = re.fullmatch(
+            r"Street View unavailable at the exact spot; "
+            r"using the nearest available panorama (\d+) m away\.",
+            message,
+        )
+        if match:
+            return f"该位置没有可用街景，改用距离 {match[1]} 米的最近全景。"
+    return message
 
 
 def localize_trip(trip: Trip, locale: PdfLocale) -> Trip:
