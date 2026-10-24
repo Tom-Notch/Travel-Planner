@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import time as time_mod
 from dataclasses import dataclass, field
 from datetime import date
@@ -189,6 +190,25 @@ class FlightSearchClient:
     # ------------------------------------------------------------------
 
     def _search_serpapi(self, params: SearchParams) -> list[FlightOffer]:
+        """Read one-way party totals; never label outbound-only round trips complete.
+
+        Args:
+            params: Explicit Google source, route, party size and cabin request.
+
+        Returns:
+            Whole-party, one-way source-listed offers, not final checkout quotes.
+
+        Raises:
+            RuntimeError: Round-trip selection or independently echoed context is absent.
+        """
+        if params.return_date is not None:
+            # Google returns outbound choices with a round-trip price first.
+            # A departure_token lookup is needed to choose a real return leg;
+            # this legacy total-only contract cannot represent that pending state.
+            raise RuntimeError(
+                "google_round_trip_requires_return_selection: "
+                "legacy Google client supports one-way research only"
+            )
         api_params: dict[str, Any] = {
             "engine": "google_flights",
             "departure_id": params.origin.upper(),
@@ -207,6 +227,19 @@ class FlightSearchClient:
         resp = httpx.get("https://serpapi.com/search", params=api_params, timeout=30)
         resp.raise_for_status()
         data = resp.json()
+        echoed = data.get("search_parameters") or {}
+        expected = {
+            "engine": "google_flights",
+            "departure_id": params.origin.upper(),
+            "arrival_id": params.destination.upper(),
+            "outbound_date": params.date,
+            "type": "2",
+            "adults": str(params.passengers),
+            "currency": "USD",
+            "travel_class": _CABIN_CODES.get(params.cabin, "1"),
+        }
+        if any(str(echoed.get(key)) != value for key, value in expected.items()):
+            raise RuntimeError("google_search_conditions_not_echoed: no verified party-total basis")
 
         offers: list[FlightOffer] = []
         for group in ("best_flights", "other_flights"):
@@ -217,7 +250,18 @@ class FlightSearchClient:
         return offers
 
     def _parse_serpapi_item(self, item: dict[str, Any], params: SearchParams) -> FlightOffer | None:
+        """Keep the source whole-party amount unchanged, rejecting invalid prices.
+
+        Args:
+            item: One-way result after response-level request-context verification.
+            params: Requested party size used to derive per-person display only.
+
+        Returns:
+            Whole-party candidate, or no usable price/segment structure.
+        """
         try:
+            if params.return_date is not None or item.get("type") != "One way":
+                return None
             segs = item.get("flights", [])
             if not segs:
                 return None
@@ -235,14 +279,18 @@ class FlightSearchClient:
                 )
                 for seg in segs
             )
-            price_raw = item.get("price", 0)
-            if not price_raw:
+            price_raw = item.get("price")
+            if isinstance(price_raw, bool) or not isinstance(price_raw, int | float | str):
                 return None
-            # SerpAPI price is per-person; multiply by pax for total
+            price = float(price_raw)
+            if not math.isfinite(price) or price <= 0:
+                return None
+            # Google/SerpAPI already returns the requested whole-party amount.
+            # Live one/two-adult evidence: the same flights cost USD 260 / 519.
             return FlightOffer(
                 segments=segments,
                 total_duration_min=int(item.get("total_duration", 0)),
-                price_usd=float(price_raw) * params.passengers,
+                price_usd=price,
                 cabin=params.cabin,
                 passengers=params.passengers,
                 source="serpapi",
@@ -359,6 +407,11 @@ class FlightSearchClient:
                 "return_date": params.return_date,
                 "platform": params.platform,
                 "exclude_carriers": sorted(params.exclude_carriers),
+                **(
+                    {"serpapi_contract": "whole-party-one-way-v2"}
+                    if params.platform == "google_flights"
+                    else {}
+                ),
             },
             sort_keys=True,
         )

@@ -84,9 +84,28 @@ The legacy `flights search`/`FlightSearchClient` also now defaults to Skyscanner
 `--platform google_flights` is an explicit alternative. The retired `skyscanner50`
 requests are removed. Source and carrier exclusions are part of the cache key.
 For incomplete/multi-adult pricing, prefer the structured MCP research result
-instead of the legacy numeric-total-only interface. Google Flights' historical
-multi-person price semantics still need an independent audit; this follow-up does
-not claim it as a verified whole-party comparison source.
+instead of the legacy numeric-total-only interface.
+
+### Legacy explicit Google Flights audit
+
+The explicit Google/SerpAPI alternative previously multiplied an already
+whole-party amount by the requested adult count. A bounded actual Free Plan
+comparison (two existing-allowance queries) found the identical DL 3684 / DL 634
+itinerary on November 13, 2026, PIT → LAX, at USD 260 for one adult and USD 519
+for two adults. The two-adult response independently echoed `adults=2`, USD,
+route, date and cabin. Its total is retained as **519**, not doubled to 1,038.
+Per-person display divides the source total only after that normalization.
+
+The legacy Google path now verifies echoed request context and rejects invalid
+or nonfinite amounts. A separate cache contract prevents old multiplied results
+from being replayed; historic cache records are not overwritten or deleted.
+Google remains an explicitly selected alternative, not a Skyscanner fallback.
+This validates the amount basis, not missing baggage, seller or final checkout
+conditions. One-way research is supported by this legacy contract. Its old
+round-trip path only returned outbound choices at a round-trip price; without
+the documented return-selection step it is now reported explicitly unsupported,
+not mislabeled a complete itinerary. Structured Skyscanner round-trip research
+is unaffected; no automatic source substitution is made.
 
 ## Additional Airbnb / Trip.com acquisition
 
@@ -149,10 +168,13 @@ server-owned network access, but does not require an Apify token or use its cred
 
 Domestic Ctrip and eHi **remain outside the implemented adapter**.
 A fresh isolated headless eHi request to `/Booking/Step2` redirected to its
-phone-number login flow. Login is deferred until the owner is available; no user
+phone-number login flow. The owner explicitly skipped both logins for this merge
+because they are away from the MacBook; no user
 browser, cookies, verification code, registration or order was accessed/submitted.
 Login-dependent sources require a separately arranged authorized session.
-This change does not claim all booking platforms are solved.
+Both authenticated sources remain follow-up work, not a blocker for landing the
+completed changes under the owner's updated instruction. This change does not
+claim all booking platforms are solved.
 
 ## Original direct-headless probes (before the actor integration)
 

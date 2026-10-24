@@ -33,6 +33,10 @@ source-resolved city IDs, a GCJ-02 pickup point, China-local pickup/return clock
 and CNY. Display daily rates separately; do not multiply them into rental totals.
 Domestic Ctrip/eHi authenticated access is not integrated. eHi requires a human login;
 never open a user browser or reuse their cookies silently.
+The owner skipped both logins for the current merge; retain them as follow-up,
+not a landing blocker. Legacy explicit Google Flights uses echoed one-way
+whole-party totals, never a passenger multiplier. It cannot select return flights
+and must not claim an outbound-only round-trip response is a complete itinerary.
 
 When this project's MCP server is connected, prefer its typed draft tools,
 resources, and workflow prompt over hand-editing YAML or constructing shell

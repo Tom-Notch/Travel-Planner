@@ -240,7 +240,11 @@ is not relabeled as domestic Ctrip inventory. `platform=shenzhou, kind=car`
 also queries the official anonymous mobile endpoint without Apify credentials;
 explicit city IDs, a GCJ-02 pickup point, China-local clocks and CNY are required.
 Its daily rates are separate columns, never manufactured all-in rental totals.
-Domestic Ctrip and eHi authenticated access remain separate; eHi login is deferred.
+Domestic Ctrip and eHi authenticated access remain separate; the owner skipped
+both logins for this merge. The legacy explicit Google alternative retains the
+source's whole-party price (no second adult multiplier), with a separate cache
+contract; its one-way-only boundary is explicit rather than presenting an
+outbound selection as a completed round trip.
 
 ## Snapshots
 
