@@ -48,6 +48,9 @@ execute this fixed pipeline; no new framework dependency is introduced.
   previously installed execution contract through ordinary draft replacement.
 - Multi-day problems declare `lodging_by_night` explicitly when the draft has no
   lodging yet; an arbitrary terminal place is never inferred to be a hotel.
+  Lodging reservations' `related_day_dates` identify their occupied trip nights
+  (the final trip day is checkout, not a night); reconcile these with the declared
+  lodging and bases. Split ambiguous stay/date associations before orchestration.
 - Costs are whole-party USD cents. Candidate costs must match linked reservation
   and confirmed-item totals (per-person prices are multiplied by party size).
   Non-USD accounting and category caps require an explicit model and currently
@@ -84,8 +87,12 @@ the current revision instead of replaying writes. Reads never call suppliers.
 Supplier failures are checkpointed as negative query results too, so a small
 provider budget can advance past failed modes on the next request. Ordinary resume
 does not repeat those paid requests; `retry_failed_routes=true` explicitly refreshes
-negative results after a transient outage. It retains positive evidence. Network
-and call-budget refusals are not cached as supplier failures. `search_exhausted`
+negative results once after a transient outage, then resume with the default false;
+do not set it on every retry. It retains positive evidence. Server network-policy
+and call-budget refusals are not cached; actual timeouts, HTTP/provider failures
+and no-route responses are cached negatives until explicitly refreshed. The adapter
+does not prove whether an unavailable response is permanent, so these remain
+`evidence_incomplete`, not an infeasibility claim. `search_exhausted`
 means the search frontier was not checkpointed: reduce the candidate bank or
 increase the server-side search budget; unchanged retries do not resume it.
 

@@ -6,7 +6,7 @@ from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from travel_planner.models import BookingStatus, ItemType, ReservationType, Trip
-from travel_planner.planning_models import PlanningProblem
+from travel_planner.planning_models import PlanningProblem, VisitCandidate
 
 
 def contract_issues(trip: Trip, problem: PlanningProblem, *, execution_phase: bool) -> list[str]:
@@ -49,7 +49,7 @@ def contract_issues(trip: Trip, problem: PlanningProblem, *, execution_phase: bo
                 meal.start.timestamp() < daily.start.timestamp()
                 or meal.end.timestamp() > daily.end_by.timestamp()
             ):
-                issues.append(f"day {daily.date}: meal window lies outside daily daily")
+                issues.append(f"day {daily.date}: meal window lies outside daily boundary")
     for ref in sorted(refs):
         place = trip.places.get(ref)
         if place is None:
@@ -81,12 +81,20 @@ def contract_issues(trip: Trip, problem: PlanningProblem, *, execution_phase: bo
         if execution_phase and known != lodging:
             issues.append(f"night {night}: rendered lodging is missing or changed")
     candidates = {candidate.id: candidate for candidate in problem.candidates}
-    by_source = {
-        alias: candidate
-        for candidate in problem.candidates
-        for alias in (candidate.source_item_id, candidate.id, f"visit-{candidate.id}")
-        if alias is not None
-    }
+    by_source: dict[str, VisitCandidate] = {}
+    for source_candidate in problem.candidates:
+        for alias in (
+            source_candidate.source_item_id,
+            source_candidate.id,
+            f"visit-{source_candidate.id}",
+        ):
+            if alias is None:
+                continue
+            if alias in by_source and by_source[alias].id != source_candidate.id:
+                issues.append(
+                    f"candidate {source_candidate.id}: ambiguous source item alias {alias!r}"
+                )
+            by_source[alias] = source_candidate
     reservations = {
         candidate.reservation_id: candidate
         for candidate in problem.candidates
@@ -158,6 +166,16 @@ def contract_issues(trip: Trip, problem: PlanningProblem, *, execution_phase: bo
                 )
     fixed = 0
     for reservation in trip.reservations:
+        if reservation.type == ReservationType.LODGING:
+            occupied = set(reservation.related_day_dates) - {trip.metadata.end_date}
+            if trip.metadata.start_date != trip.metadata.end_date and not occupied:
+                issues.append(f"reservation {reservation.id}: explicit lodging nights required")
+            for night in occupied:
+                lodging = problem.lodging_by_night.get(night) or nights.get(night)
+                if reservation.place_id is None or reservation.place_id != lodging:
+                    issues.append(
+                        f"reservation {reservation.id}: booked lodging differs on {night}"
+                    )
         price = reservation.cost_total
         if price is None and reservation.cost_per_person is not None:
             price = reservation.cost_per_person * party

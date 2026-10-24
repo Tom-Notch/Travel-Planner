@@ -332,6 +332,9 @@ class PlanOrchestrator:
                         "cost_estimate_per_person",
                     ):
                         setattr(item, field, getattr(source, field))
+                    if source.cost_total is None and source.cost_estimate_per_person is not None:
+                        # Retain per-person provenance; do not freeze a derived party total.
+                        item.cost_total = None
                     item.tags = sorted(set(item.tags) | set(source.tags))
             base: DraftDay | None = existing.get(day.date)
             days.append(

@@ -178,7 +178,7 @@ def check_execution(trip: Trip) -> ExecutionCheck:
             if item is None:
                 issues.append(f"{label}: missing itinerary item")
             else:
-                _check_item(item, action, boundary, record, issues)
+                _check_item(item, action, boundary, record, issues, max(1, len(trip.people)))
             if action.kind == "travel":
                 route: RouteEvidence | None = record.routes.get(action.route_id or "")
                 if route is None:
@@ -260,6 +260,7 @@ def _check_item(
     boundary: DayBoundary,
     record: ExecutionRecord,
     issues: list[str],
+    party_size: int,
 ) -> None:
     """Compare editable/rendered fields with the immutable witness.
 
@@ -269,6 +270,7 @@ def _check_item(
         boundary: Day's local timezone.
         record: Server-owned evidence and contract.
         issues: Finding accumulator.
+        party_size: Current number of travelers for per-person source prices.
     """
     label: str = f"item {item.id}"
     if not _same_instant(item.scheduled_start, action.start) or not _same_instant(
@@ -286,7 +288,10 @@ def _check_item(
         action.end.timestamp() - action.start.timestamp()
     ):
         issues.append(f"{label}: place/duration differs from execution witness")
-    displayed_cost = round(item.cost_total * 100) if item.cost_total is not None else None
+    price = item.cost_total
+    if price is None and item.cost_estimate_per_person is not None:
+        price = item.cost_estimate_per_person * party_size
+    displayed_cost = round(price * 100) if price is not None else None
     if displayed_cost != action.cost_cents:
         issues.append(f"{label}: displayed cost differs from execution witness")
     if action.kind == "travel":

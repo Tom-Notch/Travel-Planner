@@ -24,6 +24,7 @@ from travel_planner.mcp_server import build_server
 from travel_planner.mcp_workflow import DraftDay, DraftItem, DraftTrip, WorkflowError
 from travel_planner.models import (
     BookingStatus,
+    Person,
     Place,
     Reservation,
     ReservationType,
@@ -318,8 +319,10 @@ async def test_scripted_host_completes_unscheduled_problem_over_real_stdio(
     starting = pipeline.store.replace("trip", seeded.revision, unscheduled, trusted_routes=True)
     guard = tmp_path / "offline-network-guard"
     guard.mkdir()
+    source_proof = tmp_path / "stdio-server-source.txt"
     (guard / "sitecustomize.py").write_text(
-        "import socket\n"
+        "import socket\nimport importlib.util\nfrom pathlib import Path\n"
+        f"Path({str(source_proof)!r}).write_text(importlib.util.find_spec('travel_planner.mcp_server').origin)\n"
         "def deny(*args, **kwargs):\n"
         "    raise RuntimeError('offline fixture: network forbidden')\n"
         "socket.socket.connect=deny\n"
@@ -361,11 +364,14 @@ async def test_scripted_host_completes_unscheduled_problem_over_real_stdio(
         policy=ServerPolicy(allow_network=True),
         server_environment={
             "PATH": os.environ.get("PATH", ""),
-            "PYTHONPATH": str(guard),
+            "PYTHONPATH": os.pathsep.join((str(guard), str(Path(__file__).resolve().parents[2]))),
             "GOOGLE_MAPS_API_KEY": "fixture-only",
         },
     )
     assert result.status == "final", result.answer
+    assert source_proof.read_text() == str(
+        Path(__file__).resolve().parents[2] / "travel_planner" / "mcp_server.py"
+    )
     assert result.evidence["trip"]["execution_check"]["status"] == "feasible"
     assert result.evidence["trip"]["execution_revision"] == pipeline.store.get("trip").revision
     assert pipeline.store.get("trip").validation.render_ready
@@ -662,6 +668,118 @@ def test_reservation_cost_must_match_whole_party_candidate(
     value.candidates[2].reservation_id = "meal-booking"
     with pytest.raises(WorkflowError, match="candidate price differs"):
         orchestrator.orchestrate("trip", edited.revision, value)
+
+
+def test_per_person_booking_remains_sensitive_to_party_size_after_replan(
+    app: tuple[PlanPipeline, PlanOrchestrator, str],
+) -> None:
+    """Rendering never turns a per-person booking into a frozen party-total override."""
+    pipeline, orchestrator, revision = app
+    draft = pipeline.store.get("trip").draft.model_copy(deep=True)
+    draft.people = [Person(id=str(i), name=f"Fixture {i}") for i in range(2)]
+    draft.days = [
+        DraftDay(
+            date=DAY,
+            primary_timezone="America/New_York",
+            items=[
+                DraftItem(
+                    id="booked-museum",
+                    title="Museum",
+                    place_id="museum",
+                    booking_status=BookingStatus.CONFIRMED,
+                    cost_estimate_per_person=7.5,
+                    time_window=TimeWindow(
+                        start=at(9, 10).time().replace(tzinfo=None), duration_minutes=60
+                    ),
+                )
+            ],
+        )
+    ]
+    changed = pipeline.store.replace("trip", revision, draft)
+    value = problem()
+    value.candidates[1].source_item_id = "booked-museum"
+    value.candidates[1].windows = [VisitWindow(start=at(9, 10), end=at(10, 10))]
+    result = orchestrator.orchestrate("trip", changed.revision, value)
+    assert result.status == "feasible", result.issues
+    draft = pipeline.store.get("trip").draft.model_copy(deep=True)
+    assert (
+        next(item for item in draft.days[0].items if item.id == "booked-museum").cost_total is None
+    )
+    draft.people.append(Person(id="third", name="Third fixture"))
+    edited = pipeline.store.replace("trip", result.revision, draft)
+    assert orchestrator.check("trip").status == "invalid"
+    assert not edited.validation.render_ready
+    with pytest.raises(WorkflowError, match="candidate price differs"):
+        orchestrator.orchestrate("trip", edited.revision, value)
+
+
+def test_lodging_booking_matches_occupied_nights_on_admission_and_edit(
+    app: tuple[PlanPipeline, PlanOrchestrator, str],
+) -> None:
+    """A declared hotel cannot contradict an existing lodging reservation."""
+    pipeline, orchestrator, revision = app
+    next_day = DAY + timedelta(days=1)
+    draft = pipeline.store.get("trip").draft.model_copy(deep=True)
+    draft.metadata.end_date = next_day
+    draft.days = [
+        DraftDay(date=day, primary_timezone="America/New_York") for day in (DAY, next_day)
+    ]
+    draft.reservations = [
+        Reservation(
+            id="stay",
+            type=ReservationType.LODGING,
+            title="Booked stay",
+            place_id="far",
+            related_day_dates=[DAY],
+            cost_total=0,
+        )
+    ]
+    changed = pipeline.store.replace("trip", revision, draft)
+    value = PlanningProblem(
+        days=[
+            DayBoundary(
+                date=day,
+                timezone="America/New_York",
+                start_place_id="hotel",
+                end_place_id="hotel",
+                start=at(9) + timedelta(days=offset),
+                end_by=at(10) + timedelta(days=offset),
+                meals=[],
+            )
+            for offset, day in enumerate((DAY, next_day))
+        ],
+        candidates=[],
+        lodging_by_night={DAY: "hotel"},
+    )
+    with pytest.raises(WorkflowError, match="booked lodging differs"):
+        orchestrator.orchestrate("trip", changed.revision, value)
+    draft.reservations[0].place_id = "hotel"
+    changed = pipeline.store.replace("trip", changed.revision, draft)
+    result = orchestrator.orchestrate("trip", changed.revision, value)
+    assert result.status == "feasible", result.issues
+    draft = pipeline.store.get("trip").draft.model_copy(deep=True)
+    draft.reservations[0].place_id = "far"
+    edited = pipeline.store.replace("trip", result.revision, draft)
+    assert orchestrator.check("trip").status == "invalid"
+    assert not edited.validation.render_ready
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_source_alias_collisions_are_admission_errors_in_both_orders(
+    app: tuple[PlanPipeline, PlanOrchestrator, str],
+    reverse: bool,
+) -> None:
+    """Source IDs may not shadow another candidate or its rendered item ID."""
+    _, orchestrator, revision = app
+    value = problem()
+    extra = value.candidates[1].model_copy(update={"id": "extra", "source_item_id": "museum"})
+    value.candidates.append(extra)
+    if reverse:
+        value.candidates.reverse()
+    with pytest.raises(ValidationError, match="unambiguous"):
+        PlanningProblem.model_validate(value.model_dump())
+    with pytest.raises(WorkflowError, match="ambiguous source item alias"):
+        orchestrator.orchestrate("trip", revision, value)
 
 
 @pytest.mark.parametrize("mutation", ["currency", "categories", "ceiling", "buffer"])

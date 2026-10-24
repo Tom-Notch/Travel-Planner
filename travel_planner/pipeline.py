@@ -89,6 +89,7 @@ PIPELINE_WORKFLOW: str = """Travel planning workflow
    them on real supplier routes, re-checks and commits once. evidence_incomplete
    means missing routes/costs/budget. Same-request retries reuse successful and
    failed route queries; retry_failed_routes=true explicitly refreshes failures.
+   Use refresh once after an outage, then return to the default false for resume.
    search_exhausted needs a smaller bank or a larger server search budget, not an
    unchanged retry. Later edits
    are re-checked by plan_check_execution and plan_validate against the same contract.

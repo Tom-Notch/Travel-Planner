@@ -143,6 +143,14 @@ class PlanningProblem(PlanningModel):
         ]
         if len(set(sources)) != len(sources) or len(set(reservations)) != len(reservations):
             raise ValueError("source item and reservation references must be unique")
+        aliases: dict[str, str] = {}
+        for candidate in self.candidates:
+            for alias in (candidate.source_item_id, candidate.id, f"visit-{candidate.id}"):
+                if alias is None:
+                    continue
+                if alias in aliases and aliases[alias] != candidate.id:
+                    raise ValueError("candidate source item aliases must be unambiguous")
+                aliases[alias] = candidate.id
         if len({day.date for day in self.days}) != len(self.days):
             raise ValueError("day dates must be unique")
         if self.days != sorted(self.days, key=lambda day: day.start.timestamp()):
