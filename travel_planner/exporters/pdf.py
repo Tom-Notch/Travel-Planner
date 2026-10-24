@@ -23,6 +23,7 @@ from jinja2 import Environment
 
 from travel_planner.config import CACHE_DIR, OUTPUT_DIR, Settings
 from travel_planner.enrichers.amap_directions import wgs84_to_gcj02
+from travel_planner.exporters.locale import PdfLocale, label, localize_trip, preview_message
 from travel_planner.exporters.option_tables import comparison_context, format_money, option_table
 from travel_planner.models import Day, Item, ItemType, Place, Reservation, Trip
 from travel_planner.storage import load_trip
@@ -256,6 +257,7 @@ class MapScreenshotSpec:
     output_path: str
     markers: list[MapMarkerSpec]
     paths: list[MapPathSpec]
+    locale: PdfLocale = "en"
 
 
 def export_pdf(
@@ -270,13 +272,36 @@ def export_pdf(
     export_root: Path | None = None,
     cache_root: Path | None = None,
     web_root: Path | None = None,
+    locale: PdfLocale = "en",
 ) -> PdfExportResult:
     """Export the active trip snapshot to a PDF guidebook.
 
     Google is the default renderer. Use ``map_provider="amap"`` to render the
     same guide with Amap screenshots, Amap POI photos, and uri.amap.com links.
+
+    Args:
+        snapshot_dir: Source snapshot directory.
+        output_path: Optional destination PDF.
+        settings: Provider credentials read only on the server.
+        include_poi_images: Include the existing optional place previews.
+        max_poi_images_per_day: Maximum existing preview images per day.
+        paper_size: Chromium paper format.
+        map_provider: Existing map screenshot provider.
+        export_root: Request-isolated artifact directory, when supplied.
+        cache_root: Request-isolated preview cache, when supplied.
+        web_root: Directory containing the existing Node renderer.
+        locale: Output language; select authored translations with UI-style fallback.
+
+    Returns:
+        Paths to the PDF, printable HTML and image assets.
+
+    Raises:
+        ValueError: The output language is unsupported.
+        RuntimeError: Node or the Chromium renderer is unavailable.
     """
 
+    if locale not in ("zh", "en"):
+        raise ValueError("PDF locale must be zh or en")
     trip = load_trip(snapshot_dir)
     settings = settings or Settings()
     provider = map_provider
@@ -330,7 +355,10 @@ def export_pdf(
     # (Google, or Amap without a service key).
     use_static_amap = provider == "amap" and bool(settings.AMAP_SERVICE_KEY)
     map_specs = _build_map_specs(
-        trip, maps_dir, suffix=".png" if use_static_amap else MAP_SCREENSHOT_SUFFIX
+        localize_trip(trip, locale),
+        maps_dir,
+        suffix=".png" if use_static_amap else MAP_SCREENSHOT_SUFFIX,
+        locale=locale,
     )
     if use_static_amap:
         rendered_map_ids = _render_amap_static_maps(map_specs, settings.AMAP_SERVICE_KEY)
@@ -366,6 +394,7 @@ def export_pdf(
         paper_size=paper_size,
         preview_resolver=preview_resolver,
         provider=provider,
+        locale=locale,
     )
     html_path.write_text(_render_html(context), encoding="utf-8")
 
@@ -375,6 +404,7 @@ def export_pdf(
         "pdfPath": str(pdf_path.resolve()),
         "paperSize": paper_size,
         "provider": provider,
+        "locale": locale,
     }
     render_spec_path.write_text(json.dumps(render_spec, indent=2), encoding="utf-8")
 
@@ -419,7 +449,11 @@ def _run_pdf_renderer(
 
 
 def _build_map_specs(
-    trip: Trip, maps_dir: Path, suffix: str = MAP_SCREENSHOT_SUFFIX
+    trip: Trip,
+    maps_dir: Path,
+    suffix: str = MAP_SCREENSHOT_SUFFIX,
+    *,
+    locale: PdfLocale = "en",
 ) -> list[MapScreenshotSpec]:
     """Plan one route map per day plus a whole-trip overview.
 
@@ -439,10 +473,11 @@ def _build_map_specs(
         specs.append(
             MapScreenshotSpec(
                 id=f"day-{day.date.isoformat()}",
-                title=_format_day_heading(day.date),
+                title=_format_day_heading(day.date, locale),
                 output_path=str((maps_dir / f"day-{day.date.isoformat()}{suffix}").resolve()),
                 markers=markers,
                 paths=paths,
+                locale=locale,
             )
         )
 
@@ -450,10 +485,11 @@ def _build_map_specs(
         0,
         MapScreenshotSpec(
             id="overview",
-            title="Full Trip Route Overview",
+            title=label("Full Trip Route Overview", locale),
             output_path=str((maps_dir / f"overview{suffix}").resolve()),
             markers=overview_markers,
             paths=overview_paths,
+            locale=locale,
         ),
     )
     return specs
@@ -607,25 +643,45 @@ def _build_html_context(
     | BaiduPanoramaPreviewResolver
     | None = None,
     provider: str = "google",
+    locale: PdfLocale = "en",
 ) -> dict[str, Any]:
+    """Prepare the original guidebook layout in the requested language.
+
+    Args:
+        trip: Source trip; localization uses a copy.
+        map_lookup: Rendered map paths by map ID.
+        poi_images: Preview paths by day/place key.
+        maps_enabled: Whether map screenshots can be generated.
+        paper_size: Print format.
+        preview_resolver: Existing provider preview resolver.
+        provider: Existing map provider.
+        locale: Requested guidebook language.
+
+    Returns:
+        Context for the established A4 HTML template.
+    """
+    source_places = trip.places
+    trip = localize_trip(trip, locale)
     days = []
     for day in trip.days:
         day_id = f"day-{day.date.isoformat()}"
         days.append(
             {
                 "date": day.date,
-                "heading": _format_day_heading(day.date),
+                "heading": _format_day_heading(day.date, locale),
                 "title": day.title,
                 "base": day.base,
                 "notes": day.notes,
                 "map_image": map_lookup.get(day_id),
-                "entries": [_item_context(item, trip.places) for item in day.items],
+                "entries": [_item_context(item, trip.places, locale) for item in day.items],
                 "poi_images": _poi_image_context(
                     day,
                     trip.places,
                     poi_images,
                     preview_resolver,
                     provider=provider,
+                    locale=locale,
+                    source_places=source_places,
                 ),
             }
         )
@@ -633,22 +689,40 @@ def _build_html_context(
     return {
         "trip": trip,
         "date_range": (
-            f"{_short_date(trip.metadata.start_date)} - {_short_date(trip.metadata.end_date)}"
+            f"{_short_date(trip.metadata.start_date, locale)} - "
+            f"{_short_date(trip.metadata.end_date, locale)}"
         ),
         "overview_map": map_lookup.get("overview"),
         "maps_enabled": maps_enabled,
         "paper_size": paper_size,
         "provider": provider,
+        "locale": locale,
         "days": days,
-        "reservations": _reservation_groups(trip.reservations),
-        "place_directory": _place_directory(trip, preview_resolver, provider=provider),
+        "reservations": _reservation_groups(trip.reservations, locale),
+        "place_directory": _place_directory(
+            trip,
+            preview_resolver,
+            provider=provider,
+            locale=locale,
+            source_places=source_places,
+        ),
         "budget_total": _format_money(trip.budget.total_ceiling_usd),
         "generated_at": date.today().isoformat(),
         "font_stack": PDF_FONT_STACK,
     }
 
 
-def _item_context(item: Item, places: dict[str, Place]) -> dict[str, Any]:
+def _item_context(item: Item, places: dict[str, Place], locale: PdfLocale = "en") -> dict[str, Any]:
+    """Prepare one localized activity or transit row.
+
+    Args:
+        item: Display-localized source item.
+        places: Display-localized locations.
+        locale: Output language for labels, durations and units.
+
+    Returns:
+        Existing item template fields.
+    """
     place = places.get(item.place_id) if item.place_id else None
     start = _format_time(item.time_window.start) if item.time_window else ""
     end = _format_time(item.time_window.end) if item.time_window else ""
@@ -660,18 +734,22 @@ def _item_context(item: Item, places: dict[str, Place]) -> dict[str, Any]:
     return {
         "id": item.id,
         "type": item.type.value,
+        "type_label": label(item.type.value, locale)
+        if locale == "zh"
+        else item.type.value.replace("_", " ").title(),
         "title": item.title,
         "time": _time_range(start, end),
         "duration": _format_duration(
             item.duration_seconds,
             item.time_window.duration_minutes if item.time_window else None,
+            locale=locale,
         ),
         "place": place,
         "route": route,
         "mode": item.mode.value if item.mode else "",
         "carrier": item.carrier,
         "vehicle_id": item.vehicle_id,
-        "cost": _format_cost(item.cost_total, item.cost_estimate_per_person),
+        "cost": _format_cost(item.cost_total, item.cost_estimate_per_person, locale),
         "booking_status": item.booking_status.value,
         "booking_url": item.booking_url,
         "tags": item.tags,
@@ -688,6 +766,8 @@ def _poi_image_context(
     | BaiduPanoramaPreviewResolver
     | None,
     provider: str = "google",
+    locale: PdfLocale = "en",
+    source_places: dict[str, Place] | None = None,
 ) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for place_id in _day_visual_place_ids(day):
@@ -696,7 +776,8 @@ def _poi_image_context(
             continue
         image = poi_images.get(f"{day.date.isoformat()}:{place.id}")
         if image:
-            lookup = preview_resolver.resolve(place) if preview_resolver is not None else None
+            original = source_places.get(place.id, place) if source_places is not None else place
+            lookup = preview_resolver.resolve(original) if preview_resolver is not None else None
             out.append(
                 {
                     "name": place.name,
@@ -711,9 +792,9 @@ def _poi_image_context(
                             else _street_view_click_url(place)
                         )
                     ),
-                    "street_view_note": lookup.message if lookup else None,
+                    "street_view_note": preview_message(lookup.message, locale) if lookup else None,
                     "kind": lookup.kind if lookup else None,
-                    "kind_label": _preview_kind_label(lookup.kind) if lookup else None,
+                    "kind_label": _preview_kind_label(lookup.kind, locale) if lookup else None,
                 }
             )
     return out
@@ -725,7 +806,18 @@ def _metadata_text(reservation: Reservation, key: str) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _reservation_groups(reservations: list[Reservation]) -> list[dict[str, Any]]:
+def _reservation_groups(
+    reservations: list[Reservation], locale: PdfLocale = "en"
+) -> list[dict[str, Any]]:
+    """Group localized bookings with their original comparisons and metadata.
+
+    Args:
+        reservations: Display-localized reservations.
+        locale: Language of group names and comparison tables.
+
+    Returns:
+        Grouped entries for the original reservation section and appendix.
+    """
     grouped: dict[str, list[dict[str, Any]]] = {}
     for res in reservations:
         table = option_table(res)
@@ -738,13 +830,19 @@ def _reservation_groups(reservations: list[Reservation]) -> list[dict[str, Any]]
                 "confirmation": res.confirmation_code,
                 "booking_url": res.booking_url,
                 "notes": res.notes,
-                "terms": _metadata_text(res, "terms"),
+                "terms": (_metadata_text(res, "terms_en") if locale == "en" else None)
+                or _metadata_text(res, "terms"),
                 "priced_at": _metadata_text(res, "priced_at"),
-                "comparison": comparison_context(table) if table is not None else None,
+                "comparison": comparison_context(table, locale=locale)
+                if table is not None
+                else None,
             }
         )
     return [
-        {"title": kind.replace("_", " ").title(), "entries": items}
+        {
+            "title": label(kind, locale) if locale == "zh" else kind.replace("_", " ").title(),
+            "entries": items,
+        }
         for kind, items in sorted(grouped.items())
     ]
 
@@ -756,6 +854,8 @@ def _place_directory(
     | BaiduPanoramaPreviewResolver
     | None,
     provider: str = "google",
+    locale: PdfLocale = "en",
+    source_places: dict[str, Place] | None = None,
 ) -> list[dict[str, Any]]:
     used_ids = {
         item.place_id
@@ -767,7 +867,8 @@ def _place_directory(
     places.sort(key=lambda p: p.name.lower())
     out: list[dict[str, Any]] = []
     for p in places:
-        preview = preview_resolver.resolve(p) if preview_resolver is not None else None
+        original = source_places.get(p.id, p) if source_places is not None else p
+        preview = preview_resolver.resolve(original) if preview_resolver is not None else None
         out.append(
             {
                 "name": p.name,
@@ -780,26 +881,57 @@ def _place_directory(
                     if preview and preview.click_url
                     else (_amap_click_url(p) if provider == "amap" else _street_view_click_url(p))
                 ),
-                "street_view_note": preview.message if preview else None,
+                "street_view_note": preview_message(preview.message, locale) if preview else None,
                 "kind": preview.kind if preview else None,
-                "kind_label": _preview_kind_label(preview.kind) if preview else None,
+                "kind_label": _preview_kind_label(preview.kind, locale) if preview else None,
             }
         )
     return out
 
 
 def _render_html(context: dict[str, Any]) -> str:
+    """Render escaped trip data using localized template-owned labels.
+
+    Args:
+        context: Prepared guidebook data and language.
+
+    Returns:
+        Printable HTML using the established guidebook template.
+    """
     env = Environment(autoescape=True)
+    env.globals["tr"] = lambda text: label(text, context.get("locale", "en"))
     return env.from_string(_HTML_TEMPLATE).render(**context)
 
 
-def _format_day_heading(value: date) -> str:
+def _format_day_heading(value: date, locale: PdfLocale = "en") -> str:
     # Build day-of-month without a leading zero portably ("%-d" is Unix-only and
     # raises ValueError on Windows; "%#d" is Windows-only — avoid both).
+    """Format a day heading without relying on the host process locale.
+
+    Args:
+        value: Calendar day.
+        locale: Requested language.
+
+    Returns:
+        Localized date and weekday.
+    """
+    if locale == "zh":
+        return f"{value.year}年{value.month}月{value.day}日 星期{'一二三四五六日'[value.weekday()]}"
     return f"{value.strftime('%A, %B')} {value.day}, {value.year}"
 
 
-def _short_date(value: date) -> str:
+def _short_date(value: date, locale: PdfLocale = "en") -> str:
+    """Format a compact date in the requested language.
+
+    Args:
+        value: Calendar date.
+        locale: Requested language.
+
+    Returns:
+        Localized date label.
+    """
+    if locale == "zh":
+        return f"{value.year}年{value.month}月{value.day}日"
     return f"{value.strftime('%b')} {value.day}, {value.year}"
 
 
@@ -813,7 +945,19 @@ def _time_range(start: str, end: str) -> str:
     return start or end
 
 
-def _format_duration(seconds: int | None, minutes: int | None = None) -> str:
+def _format_duration(
+    seconds: int | None, minutes: int | None = None, *, locale: PdfLocale = "en"
+) -> str:
+    """Format recorded duration with localized hour and minute units.
+
+    Args:
+        seconds: Actual duration in seconds when available.
+        minutes: Authored duration fallback.
+        locale: Requested unit language.
+
+    Returns:
+        Duration label, or an empty string when duration is unknown.
+    """
     total_minutes: int | None = None
     if seconds and seconds > 0:
         total_minutes = round(seconds / 60)
@@ -821,6 +965,9 @@ def _format_duration(seconds: int | None, minutes: int | None = None) -> str:
         total_minutes = minutes
     if not total_minutes:
         return ""
+    if locale == "zh":
+        hours, mins = divmod(total_minutes, 60)
+        return (f"{hours}小时" if hours else "") + (f"{mins}分钟" if mins else "")
     if total_minutes < 60:
         return f"{total_minutes} min"
     hours, mins = divmod(total_minutes, 60)
@@ -831,11 +978,21 @@ def _format_money(value: float | None) -> str:
     return format_money(value) if value is not None else ""
 
 
-def _format_cost(total: float | None, per_person: float | None) -> str:
+def _format_cost(total: float | None, per_person: float | None, locale: PdfLocale = "en") -> str:
+    """Format recorded costs without inventing a price.
+
+    Args:
+        total: Recorded whole-party cost.
+        per_person: Recorded per-person cost when total is absent.
+        locale: Language for the per-person suffix.
+
+    Returns:
+        Cost label, or an empty string when unknown.
+    """
     if total is not None:
         return _format_money(total)
     if per_person is not None:
-        return f"{_format_money(per_person)}/pp"
+        return f"{_format_money(per_person)}/{'人' if locale == 'zh' else 'pp'}"
     return ""
 
 
@@ -902,20 +1059,29 @@ def _slugify(value: str) -> str:
     return slug or "trip"
 
 
-def _preview_kind_label(kind: str | None) -> str | None:
+def _preview_kind_label(kind: str | None, locale: PdfLocale = "en") -> str | None:
+    """Localize the caption for an existing location preview image.
+
+    Args:
+        kind: Existing preview source kind.
+        locale: Requested caption language.
+
+    Returns:
+        Caption when the image source is recognized.
+    """
     if kind == "street_view_exact":
-        return "Street View"
+        return label("Street View", locale)
     if kind == "panorama":
-        return "百度全景"
+        return label("Baidu Panorama", locale)
     if kind == "street_view_nearest":
-        return "Nearest Street View"
+        return label("Nearest Street View", locale)
     if kind == "place_photo":
-        return "Place Photo"
+        return label("Place Photo", locale)
     return None
 
 
 _HTML_TEMPLATE = """<!doctype html>
-<html lang="en">
+<html lang="{{ "zh-CN" if locale == "zh" else "en" }}">
 <head>
   <meta charset="utf-8">
   <title>{{ trip.metadata.title }} - Travel Planner</title>
@@ -1114,32 +1280,33 @@ _HTML_TEMPLATE = """<!doctype html>
     </table>
   {% endmacro %}
   <section class="cover">
-    <div class="label">Travel Planner Guidebook</div>
+    <div class="label">{{ tr('Travel Planner Guidebook') }}</div>
     <h1>{{ trip.metadata.title }}</h1>
     <div class="muted">{{ date_range }} - {{ trip.metadata.primary_destination }}</div>
     <div class="meta">
-      <div class="meta-card"><div class="label">People</div>{{ trip.people|length }}</div>
-      <div class="meta-card"><div class="label">Days</div>{{ trip.days|length }}</div>
-      <div class="meta-card"><div class="label">Currency</div>{{ trip.metadata.currency }}</div>
-      <div class="meta-card"><div class="label">Generated</div>{{ generated_at }}</div>
+      <div class="meta-card"><div class="label">{{ tr('People') }}</div>
+        {{ trip.people|length }}</div>
+      <div class="meta-card"><div class="label">{{ tr('Days') }}</div>{{ trip.days|length }}</div>
+      <div class="meta-card"><div class="label">{{ tr('Currency') }}</div>
+        {{ trip.metadata.currency }}</div>
+      <div class="meta-card"><div class="label">{{ tr('Generated') }}</div>{{ generated_at }}</div>
     </div>
   </section>
 
   <section class="section">
-    <h2>Route Overview</h2>
+    <h2>{{ tr('Route Overview') }}</h2>
     {% if overview_map %}
-      <img class="map-image" src="{{ overview_map }}" alt="Full trip route overview">
+      <img class="map-image" src="{{ overview_map }}" alt="{{ tr('Full trip route overview') }}">
     {% elif not maps_enabled %}
       <div class="map-missing">
-        Map screenshots require
-        {% if provider == "amap" %}AMAP_JS_KEY{% else %}GOOGLE_MAPS_API_KEY{% endif %}.
+        {{ tr('Map screenshots are unavailable.') }}
       </div>
     {% endif %}
     {% if trip.notes %}<p class="notes">{{ trip.notes }}</p>{% endif %}
   </section>
 
   <section class="section flow">
-    <h2>Reservations</h2>
+    <h2>{{ tr('Reservations') }}</h2>
     {% for group in reservations %}
       <h3>{{ group.title }}</h3>
       <div class="reservation-grid">
@@ -1147,10 +1314,11 @@ _HTML_TEMPLATE = """<!doctype html>
           <div class="reservation{% if res.comparison %} wide{% endif %}">
             <strong>{{ res.title }}</strong>
             {% if res.dates %}<div class="muted">{{ res.dates }}</div>{% endif %}
-            {% if res.confirmation %}<div>Confirmation: {{ res.confirmation }}</div>{% endif %}
+            {% if res.confirmation %}
+              <div>{{ tr('Confirmation') }}: {{ res.confirmation }}</div>{% endif %}
             {% if res.cost %}<div>{{ res.cost }}</div>{% endif %}
             {% if res.booking_url %}
-              <div><a href="{{ res.booking_url }}">Booking link</a></div>
+              <div><a href="{{ res.booking_url }}">{{ tr('Booking link') }}</a></div>
             {% endif %}
             {% if res.notes %}<div class="notes">{{ res.notes }}</div>{% endif %}
             {% if res.terms %}<div class="terms">{{ res.terms }}</div>{% endif %}
@@ -1159,36 +1327,38 @@ _HTML_TEMPLATE = """<!doctype html>
               {{ option_rows(res.comparison, res.comparison.preview) }}
               <div class="muted">
                 {{ res.comparison.preview|length }} / {{ res.comparison.total }}
-                options shown; the full comparison is in the appendix.
+                {{ tr('options shown; the full comparison is in the appendix.') }}
               </div>
             {% endif %}
           </div>
         {% endfor %}
       </div>
     {% else %}
-      <div class="muted">No reservations recorded.</div>
+      <div class="muted">{{ tr('No reservations recorded.') }}</div>
     {% endfor %}
   </section>
 
+  {% if budget_total or trip.budget.total_confirmed_usd is not none
+        or trip.budget.by_category_caps %}
   <section class="section">
-    <h2>Budget</h2>
+    <h2>{{ tr('Budget') }}</h2>
     <table class="budget-table">
       {% if trip.budget.total_confirmed_usd is not none %}
         <tr style="font-weight:700;font-size:1.05em;">
-          <td>Confirmed paid</td>
+          <td>{{ tr('Confirmed paid') }}</td>
           <td class="right">${{ "{:,.0f}".format(trip.budget.total_confirmed_usd) }}</td>
         </tr>
       {% endif %}
       {% if budget_total %}
         <tr class="muted">
-          <td>Total ceiling</td>
+          <td>{{ tr('Total ceiling') }}</td>
           <td class="right">{{ budget_total }}</td>
         </tr>
       {% endif %}
       {% if trip.budget.by_category_caps %}
         <tr>
           <td colspan="2" style="padding-top:6px;font-weight:600;color:#555;">
-            Category caps
+            {{ tr('Category caps') }}
           </td>
         </tr>
         {% for key, value in trip.budget.by_category_caps.items() %}
@@ -1200,12 +1370,13 @@ _HTML_TEMPLATE = """<!doctype html>
       {% endif %}
     </table>
   </section>
+  {% endif %}
 
   {% for day in days %}
     <section class="section day">
       <div class="label">{{ day.heading }}</div>
-      <h2>{{ day.title or "Day" }}</h2>
-      {% if day.base %}<div class="muted">Base: {{ day.base }}</div>{% endif %}
+      <h2>{{ day.title or tr("Day") }}</h2>
+      {% if day.base %}<div class="muted">{{ tr('Base') }}: {{ day.base }}</div>{% endif %}
       {% if day.map_image %}
         <img class="map-image" src="{{ day.map_image }}" alt="{{ day.heading }} route map">
       {% endif %}
@@ -1224,7 +1395,8 @@ _HTML_TEMPLATE = """<!doctype html>
                 {% if poi.address %}<br><span class="muted">{{ poi.address }}</span>{% endif %}
                 {% if poi.street_view_url %}
                   <br><a href="{{ poi.street_view_url }}">
-                    {% if provider == "amap" %}高德地图{% else %}Street View{% endif %}
+                    {% if provider == "amap" %}{{ tr("Amap") }}
+                    {% else %}{{ tr('Street View') }}{% endif %}
                   </a>
                 {% endif %}
                 {% if poi.street_view_note %}
@@ -1241,7 +1413,7 @@ _HTML_TEMPLATE = """<!doctype html>
           <div>
             <h3>{{ item.title }}</h3>
             <div class="muted">
-              {{ item.type.replace("_", " ").title() }}
+              {{ item.type_label }}
               {% if item.duration %} - {{ item.duration }}{% endif %}
               {% if item.place %} - {{ item.place.name }}{% endif %}
               {% if item.route %} - {{ item.route }}{% endif %}
@@ -1257,7 +1429,7 @@ _HTML_TEMPLATE = """<!doctype html>
                   style="font-family:monospace;font-size:10px;word-break:break-all;"
                   >{{ item.booking_url }}</a></div>
               {% else %}
-                <div><a href="{{ item.booking_url }}">Booking link</a></div>
+                <div><a href="{{ item.booking_url }}">{{ tr('Booking link') }}</a></div>
               {% endif %}
             {% endif %}
           </div>
@@ -1269,7 +1441,7 @@ _HTML_TEMPLATE = """<!doctype html>
   {% endfor %}
 
   <section class="section">
-    <h2>Place Directory</h2>
+    <h2>{{ tr('Place Directory') }}</h2>
     <div class="place-grid">
       {% for place in place_directory %}
         <div class="place-card">
@@ -1281,12 +1453,13 @@ _HTML_TEMPLATE = """<!doctype html>
           {% if place.notes %}<div class="notes">{{ place.notes }}</div>{% endif %}
           {% if place.maps_url %}
             <a href="{{ place.maps_url }}">
-              {% if provider == "amap" %}高德地图{% else %}Google Maps{% endif %}
+              {% if provider == "amap" %}{{ tr("Amap") }}{% else %}Google Maps{% endif %}
             </a>
           {% endif %}
           {% if place.street_view_url %}
             | <a href="{{ place.street_view_url }}">
-              {% if provider == "amap" %}查看位置{% else %}Street View{% endif %}
+              {% if provider == "amap" %}{{ tr("View location") }}
+              {% else %}{{ tr('Street View') }}{% endif %}
             </a>
           {% endif %}
           {% if place.street_view_note %}
@@ -1303,14 +1476,14 @@ _HTML_TEMPLATE = """<!doctype html>
   {% endfor %}{% endfor %}
   {% if compared %}
     <section class="section flow appendix day" id="option-appendix">
-      <h2>Option Comparisons</h2>
+      <h2>{{ tr('Option Comparisons') }}</h2>
       <div class="muted">
-        Every priced option recorded for each booking; the pick is first and marked ✓.
+        {{ tr('Every priced option recorded for each booking; the pick is first and marked ✓.') }}
       </div>
       {% for res in compared %}
         <h3>{{ res.title }}</h3>
         <div class="muted">
-          {{ res.comparison.total }} options
+          {{ res.comparison.total }} {{ tr("options") }}
           {%- if res.priced_at %} - {{ res.priced_at }}{% endif %}
         </div>
         {{ option_rows(res.comparison, res.comparison.rows) }}
@@ -1319,11 +1492,11 @@ _HTML_TEMPLATE = """<!doctype html>
   {% endif %}
 
   <div class="footer">
-    Generated by Travel Planner.
+    {{ tr('Generated by Travel Planner.') }}
     {% if provider == "amap" %}
-      Map imagery from 高德地图(Amap).
+      {{ tr("Map imagery from Amap.") }}
     {% else %}
-      Map and Street View imagery from Google when available.
+      {{ tr('Map and Street View imagery from Google when available.') }}
     {% endif %}
   </div>
 </body>

@@ -114,7 +114,10 @@ def build_server(
         read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False
     )
     activation: ToolAnnotations = ToolAnnotations(
-        read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=allow_network,
     )
 
     @server.tool(annotations=read)
@@ -323,12 +326,16 @@ def build_server(
     def plan_activate(
         plan_id: str, expected_revision: str, snapshot_name: str | None = None
     ) -> ActivationResult:
-        """Show a render-ready revision in the local live UI; offline.
+        """Publish the final revision and prebuild both PDF languages at workflow end.
 
         Builds or reuses the revision artifact, copies its snapshot into
         plans/snapshots/<snapshot_name> (default: plan_id) and switches the UI's
         active pointer. Open browsers refresh by themselves. Refuses to replace a
         hand-maintained snapshot; choose another snapshot_name instead.
+        With server-owned network access, prepares zh/en PDF guides before returning;
+        check pdf_exports for ready/failed. Offline mode skips missing PDFs without
+        provider calls. Retry activation to prepare failed exports; ready files are
+        reused. Complete all edits and execution checks before this final step.
 
         Args:
             plan_id (str): Explicit plan identifier.

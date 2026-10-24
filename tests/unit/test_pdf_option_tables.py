@@ -5,13 +5,39 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
+import pytest
+
 from travel_planner.exporters.option_tables import (
     PREVIEW_ROWS,
+    comparison_context,
     format_option_cell,
     option_table,
 )
 from travel_planner.exporters.pdf import _build_html_context, _render_html
 from travel_planner.models import Reservation, ReservationType, Trip, TripMetadata
+
+
+@pytest.mark.parametrize("translated", [None, "", "  "])
+def test_english_comparison_falls_back_for_empty_translations(translated: str | None) -> None:
+    """Keep original option names when an authored English cell is empty.
+
+    Args:
+        translated: Missing or empty English option name.
+    """
+    table = option_table(
+        reservation(
+            {
+                "options": [
+                    {"id": "one", "name": "Original", "name_en": translated, "refundable": True}
+                ]
+            }
+        )
+    )
+    assert table is not None
+    context = comparison_context(table, locale="en")
+    assert context["headers"][0] == "Name"
+    assert context["rows"][0]["cells"][0] == "Original"
+    assert context["rows"][0]["cells"][-1] == "Yes"
 
 
 def reservation(

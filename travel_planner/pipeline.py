@@ -32,6 +32,7 @@ from travel_planner.config import Settings, detect_map_provider
 from travel_planner.connections import compute_needed_connections
 from travel_planner.enrichers.amap_directions import fetch_amap_route
 from travel_planner.enrichers.geocode import GeocodeResult, geocode
+from travel_planner.live_updates import ActivePlan
 from travel_planner.mcp_workflow import (
     CachedRoute,
     DraftStore,
@@ -45,6 +46,7 @@ from travel_planner.mcp_workflow import (
     require_id,
 )
 from travel_planner.models import ItemType, Place, TransitMode
+from travel_planner.pdf_artifacts import PdfExportStatus, prepare_pdf_exports
 from travel_planner.render.builder import build_static
 from travel_planner.storage import current_snapshot_name, set_current_snapshot, write_trip
 
@@ -100,7 +102,13 @@ PIPELINE_WORKFLOW: str = """Travel planning workflow
    revision. It builds (or reuses) the artifact offline, copies its snapshot to
    plans/snapshots/<snapshot_name> and switches the UI's active pointer; open
    browsers refresh by themselves. It never overwrites a hand-maintained snapshot;
-   pass a different snapshot_name instead.
+   pass a different snapshot_name instead. This is the workflow's final step:
+   with server-owned network access enabled, it prebuilds BOTH zh/en PDF guides
+   before returning. Check pdf_exports.locales for ready; retry activation to
+   recover a failed language without rebuilding ready files. Offline activation
+   never calls providers and reports network_disabled for missing PDFs. Downloads
+   only serve ready revision-matched files; they never render on demand. Complete
+   all edits, translations and execution checks BEFORE this final activation.
 9. On revision_conflict, reread and reconcile; never blindly retry stale writes.
 Render readiness alone proves offline structure/geometry, not opening hours,
 availability, prices or reservations. Only execution_status=feasible additionally
@@ -180,8 +188,10 @@ class ActivationResult(BaseModel):
         artifact_directory (str): Immutable build artifact the copy came from.
         previous_active (str | None): Active snapshot name before this call.
         validation (ValidationReport): Validation of the activated revision.
-        network_access (bool): Always False; activation is offline.
+        network_access (bool): Whether PDF preparation may use provider access.
         active_plan_changed (bool): Always True; the pointer names this snapshot.
+        pdf_exports (PdfExportStatus | None): Prebuilt guidebook readiness.
+        pdf_error (str | None): Sanitized preparation failure, if storage/source failed.
     """
 
     plan_id: str
@@ -193,6 +203,8 @@ class ActivationResult(BaseModel):
     validation: ValidationReport
     network_access: bool = False
     active_plan_changed: bool = True
+    pdf_exports: PdfExportStatus | None = None
+    pdf_error: Literal["preparation_failed"] | None = None
 
 
 def _fetch_route(
@@ -596,12 +608,15 @@ class PlanPipeline:
     def plan_activate(
         self, plan_id: str, expected_revision: str, snapshot_name: str | None = None
     ) -> ActivationResult:
-        """Show a render-ready revision in the local UI, entirely offline.
+        """Publish a render-ready revision, then prebuild its bilingual guidebooks.
 
         Builds (or reuses) the revision artifact, copies its snapshot to
         ``plans/snapshots/<snapshot_name>`` through a same-filesystem rename swap,
         marks the copy as activation-owned, then atomically points
         ``plans/current.yaml`` at it. The artifact itself is never modified.
+        At the workflow tail, prepare both PDF locales using the server's network
+        policy. Offline activation skips missing PDFs. Renderer failures do not
+        undo a valid published plan; their readiness is returned explicitly.
 
         Args:
             plan_id (str): Explicit plan identifier.
@@ -659,6 +674,18 @@ class PlanPipeline:
                         shutil.rmtree(leftover)
             previous: str | None = current_snapshot_name(plans_root)
             set_current_snapshot(plans_root, name)
+            pdf_exports: PdfExportStatus | None = None
+            pdf_error: Literal["preparation_failed"] | None = None
+            try:
+                pdf_exports = prepare_pdf_exports(
+                    ActivePlan(directory=target, snapshot=name),
+                    plans_root=plans_root,
+                    settings=self.settings(),
+                    web_root=self.store.workspace / "web",
+                    allow_network=self.allow_network,
+                )
+            except Exception:  # noqa: BLE001 - publication survives a private export failure
+                pdf_error = "preparation_failed"
         return ActivationResult(
             plan_id=plan_id,
             revision=artifact.revision,
@@ -667,4 +694,7 @@ class PlanPipeline:
             artifact_directory=artifact.artifact_directory,
             previous_active=previous,
             validation=artifact.validation,
+            network_access=self.allow_network,
+            pdf_exports=pdf_exports,
+            pdf_error=pdf_error,
         )

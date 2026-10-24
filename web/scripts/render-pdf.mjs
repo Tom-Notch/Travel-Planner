@@ -62,6 +62,10 @@ window.gm_authFailure = () => { window.__tpMapReady = "error"; };
 function formatDuration(m) {
   if (m == null || m <= 0) return null;
   const r = Math.round(m);
+  if (spec.locale === "zh") {
+    const h = Math.floor(r / 60), rem = r % 60;
+    return (h ? h + "小时" : "") + (rem ? rem + "分钟" : "");
+  }
   if (r < 60) return r + "m";
   const h = Math.floor(r / 60), rem = r % 60;
   return rem > 0 ? h + "h " + rem + "m" : h + "h";
@@ -175,7 +179,7 @@ window.initMap = function() {
   });
 };
 </script>
-<script async defer src="https://maps.googleapis.com/maps/api/js?key=${key}&libraries=geometry&callback=initMap"></script>
+<script async defer src="https://maps.googleapis.com/maps/api/js?key=${key}&language=${mapSpec.locale === "zh" ? "zh-CN" : "en"}&libraries=geometry&callback=initMap"></script>
 </body>
 </html>`;
 }
@@ -216,6 +220,10 @@ window._AMapSecurityConfig = ${JSON.stringify({securityJsCode: ""})};
 function formatDuration(m) {
   if (m == null || m <= 0) return null;
   const r = Math.round(m);
+  if (spec.locale === "zh") {
+    const h = Math.floor(r / 60), rem = r % 60;
+    return (h ? h + "小时" : "") + (rem ? rem + "分钟" : "");
+  }
   if (r < 60) return r + "m";
   const h = Math.floor(r / 60), rem = r % 60;
   return rem > 0 ? h + "h " + rem + "m" : h + "h";
@@ -278,6 +286,7 @@ window.initAmap = function() {
   const AMap = window.AMap;
   document.querySelector(".title").textContent = spec.title;
   const map = new AMap.Map("map", {
+    lang: spec.locale === "en" ? "en" : "zh_cn",
     center: [116.397, 39.908],
     zoom: 11, viewMode: "2D", mapStyle: "amap://styles/normal",
     mapTypeControl: false,  // 高德没有严格的mapTypeControl概念

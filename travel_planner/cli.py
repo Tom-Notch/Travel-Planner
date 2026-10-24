@@ -891,6 +891,9 @@ def export_pdf_command(
     workspace: Annotated[
         Path | None, typer.Option("--workspace", help="Absolute data/repository root.")
     ] = None,
+    locale: Annotated[
+        Literal["zh", "en"], typer.Option("--locale", help="Guidebook language: zh or en.")
+    ] = "en",
 ) -> None:
     """Export a validated explicit draft, or active trip, as an A4 PDF guidebook."""
     from travel_planner.exporters.pdf import export_pdf
@@ -939,6 +942,7 @@ def export_pdf_command(
         export_root=export_root,
         cache_root=cache_root,
         web_root=web_root,
+        locale=locale,
     )
     console.print(f"[green]✓[/] PDF guidebook written to {result.pdf_path}")
     console.print(f"[dim]HTML source: {result.html_path}[/]")

@@ -70,6 +70,7 @@ export interface Place {
   timezone?: string | null;
   cached_at?: string | null;
   notes?: string;
+  notes_en?: string | null;
 }
 
 export interface LocationPreview {
@@ -146,6 +147,7 @@ export interface Reservation {
   id: string;
   type: ReservationType;
   title: string;
+  title_en?: string | null;
   confirmation_code?: string | null;
   booking_url?: string | null;
   cost_total?: number | null;
@@ -154,6 +156,7 @@ export interface Reservation {
   place_id?: string | null;
   metadata: Record<string, unknown>;
   notes: string;
+  notes_en?: string | null;
 }
 
 export interface Base {
@@ -192,6 +195,7 @@ export interface Trip {
   budget: Budget;
   preferences: Record<string, unknown>;
   notes: string;
+  notes_en?: string | null;
 }
 
 export interface Leg {
