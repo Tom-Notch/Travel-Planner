@@ -12,6 +12,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationInfo, model_validator
 
+from travel_planner.planning_models import ExecutionRecord
+
 
 class ItemType(StrEnum):
     ACTIVITY = "activity"
@@ -127,6 +129,11 @@ class Item(BaseModel):
     # Distance + duration metadata (Distance Matrix or Directions).
     distance_meters: int | None = None
     duration_seconds: int | None = None
+
+    # Exact instants and supplier evidence for constraint-scheduled itineraries.
+    scheduled_start: datetime | None = None
+    scheduled_end: datetime | None = None
+    route_evidence_id: str | None = None
 
     # Carrier / flight number / line / etc. — free-form per mode.
     carrier: str | None = None  # "United Airlines", "Uber", "Bus #20"
@@ -266,6 +273,8 @@ class Trip(BaseModel):
     budget: Budget = Field(default_factory=Budget)
     preferences: dict[str, Any] = Field(default_factory=dict)
     notes: str = ""
+
+    execution: ExecutionRecord | None = None
 
     def day_for(self, target: date) -> Day | None:
         return next((d for d in self.days if d.date == target), None)

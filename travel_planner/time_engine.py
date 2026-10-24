@@ -164,9 +164,57 @@ def _end_of(item: Item) -> time | None:
     return None
 
 
-def all_legs(trip: Trip, provider: DistanceProvider) -> dict[str, list[Leg]]:
-    """Return {day_iso: [Leg]} across the whole trip."""
-    return {d.date.isoformat(): compute_legs_for_day(d, trip.places, provider) for d in trip.days}
+def recorded_legs_for_day(day: Day) -> list[Leg]:
+    """Read supplier-backed leg metadata; unknown durations remain unknown.
+
+    Args:
+        day: A day whose explicit movements/connections contain cached route data.
+
+    Returns:
+        list[Leg]: Recorded movements, with no distance/speed approximation.
+    """
+    movements: list[Item] = [
+        item for item in day.items if item.type in (ItemType.TRANSIT, ItemType.FLIGHT)
+    ] + day.connections
+    legs: list[Leg] = []
+    for item in movements:
+        if item.from_place_id is None or item.to_place_id is None:
+            continue
+        legs.append(
+            Leg(
+                from_item_id=item.id,
+                to_item_id=item.id,
+                from_place_id=item.from_place_id,
+                to_place_id=item.to_place_id,
+                duration_seconds=item.duration_seconds,
+                distance_meters=item.distance_meters,
+                polyline=item.polyline,
+                mode="walking"
+                if item.mode == "walking"
+                else "driving"
+                if item.mode in {"driving", "taxi", "uber", "shuttle"}
+                else "transit",
+            )
+        )
+    return legs
+
+
+def all_legs(trip: Trip, provider: DistanceProvider | None = None) -> dict[str, list[Leg]]:
+    """Read recorded movements by default; legacy providers are explicit diagnostics.
+
+    Args:
+        trip: Current trip with hydrated supplier routes.
+        provider: Optional explicitly selected legacy diagnostic provider.
+
+    Returns:
+        dict[str, list[Leg]]: Recorded legs per ISO date in production callers.
+    """
+    return {
+        day.date.isoformat(): recorded_legs_for_day(day)
+        if provider is None
+        else compute_legs_for_day(day, trip.places, provider)
+        for day in trip.days
+    }
 
 
 def all_gaps(trip: Trip) -> list[GapWarning]:

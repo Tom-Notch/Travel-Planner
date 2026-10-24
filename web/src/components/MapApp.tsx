@@ -179,6 +179,26 @@ export function MapApp() {
           </div>
           <div className="flex items-center gap-2 justify-self-end">
             <LiveStatusBadge />
+            <span
+              className={`text-xs ${bundle.execution_check?.status === "feasible" ? "text-emerald-600 dark:text-emerald-400" : bundle.execution_check?.status === "invalid" ? "text-red-600 dark:text-red-400" : "text-zinc-500"}`}
+              title={
+                bundle.execution_check?.issues.join("; ") ||
+                bundle.execution_check?.scope
+              }
+              role="status"
+            >
+              {bundle.execution_check?.status === "feasible"
+                ? locale === "zh"
+                  ? "已按记录条件校验"
+                  : "Checked against recorded conditions"
+                : bundle.execution_check?.status === "invalid"
+                  ? locale === "zh"
+                    ? "行程存在执行冲突"
+                    : "Execution conflicts"
+                  : locale === "zh"
+                    ? "尚未校验可执行性"
+                    : "Executability not checked"}
+            </span>
             <ThemeToggle />
           </div>
         </div>

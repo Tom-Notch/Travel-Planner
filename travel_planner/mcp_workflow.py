@@ -26,6 +26,7 @@ from dotenv import dotenv_values
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, model_validator
 
 from travel_planner.connections import Connection, compute_needed_connections
+from travel_planner.execution import check_execution
 from travel_planner.models import (
     Base,
     Day,
@@ -94,6 +95,7 @@ class ValidationReport(BaseModel):
     render_ready: bool
     structural_issues: list[str]
     readiness_issues: list[str]
+    execution_status: Literal["not_configured", "feasible", "invalid"] = "not_configured"
     scope: str = "offline structure and route geometry; not live availability or feasibility"
 
 
@@ -746,11 +748,15 @@ def validate_draft(draft: DraftTrip) -> ValidationReport:
         )
         if reason:
             readiness.append(f"connection {connection.key}: {reason}")
+    execution = check_execution(draft)
+    if execution.status == "invalid":
+        readiness.extend(f"execution: {issue}" for issue in execution.issues)
     return ValidationReport(
         structure_valid=not issues,
         render_ready=not issues and not readiness,
         structural_issues=issues,
         readiness_issues=list(dict.fromkeys(readiness)),
+        execution_status=execution.status,
     )
 
 
@@ -845,7 +851,10 @@ def carry_server_routes(current: DraftTrip, proposed: DraftTrip) -> DraftTrip:
         for key, value in current.route_cache.items()
         if not set(key.split("->")) & moved
     }
-    return proposed.model_copy(update={"days": days, "route_cache": route_cache}, deep=True)
+    return proposed.model_copy(
+        update={"days": days, "route_cache": route_cache, "execution": current.execution},
+        deep=True,
+    )
 
 
 class DraftStore:

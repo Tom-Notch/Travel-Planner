@@ -22,7 +22,7 @@ jobs:
           auto-activate-base: false
 
       - name: Install Python deps via uv
-        run: uv pip install -e '.[dev,mcp]'
+        run: uv pip install -e '.[dev,mcp,jev]'
 
       - name: Lint
         run: ruff check .

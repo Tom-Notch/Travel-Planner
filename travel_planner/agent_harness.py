@@ -31,7 +31,11 @@ DOMAIN: str = "travel"
 SERVER_MODULE: str = "travel_planner.mcp_server"
 PROMPT_NAME: str = "plan_trip_workflow"
 OUTPUT_SUBDIR: Path = Path("plans/output")
-SERVER_CREDENTIAL_NAMES: tuple[str, ...] = ("GOOGLE_MAPS_API_KEY", "AMAP_SERVICE_KEY")
+SERVER_CREDENTIAL_NAMES: tuple[str, ...] = (
+    "GOOGLE_MAPS_API_KEY",
+    "AMAP_SERVICE_KEY",
+    "TYPESAFE_API_KEY",
+)
 StopStatus = Literal[
     "final",
     "budget_exhausted",

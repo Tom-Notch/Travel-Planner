@@ -7,6 +7,19 @@ state and (if it exists) just points back here.
 
 ## MCP-first workflow
 
+For new executable itineraries, prefer `plan_orchestrate` with researched typed
+candidates and actual daily initial/final states. Code sequences visits, obtains
+real map-supplier durations, covers lunch/dinner, enforces precedence and budget,
+tracks parked vehicles, independently checks the result and commits once.
+`plan_check_execution` rechecks edits. Never use the legacy distance/speed optimizer
+or Haversine diagnostic to supply travel times for a publishable itinerary.
+Jev is optional semantic scoring via `plan_score_candidates`, not a physical checker.
+
+Preserve requested booking sources: Skyscanner flights, KAYAK hotels/cars, Airbnb
+homes, and Ctrip/eHi/Shenzhou domestically. A bot block, login page, search link,
+actor listing or sandbox response is not a verified comparable quote. Consult
+`docs/architecture/booking-source-access.md` before claiming source coverage.
+
 When this project's MCP server is connected, prefer its typed draft tools,
 resources, and workflow prompt over hand-editing YAML or constructing shell
 commands. Use explicit plan IDs, inspect the revision before changing a draft,

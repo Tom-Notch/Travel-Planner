@@ -83,6 +83,12 @@ PIPELINE_WORKFLOW: str = """Travel planning workflow
    policy. Unsupported modes, absent credentials, failures and limits remain
    unresolved; shuttles follow roads and use driving geometry, while buses and
    ferries never silently become driving routes.
+   To construct a timed, executable itinerary instead of editing items by hand, call
+   plan_orchestrate with typed daily boundaries (actual start/end places, aware
+   start/deadline, modes, meal windows) and candidate visits. The server sequences
+   them on real supplier routes, re-checks and commits once. evidence_incomplete
+   means missing routes/costs/budget: retry the same request to resume. Later edits
+   are re-checked by plan_check_execution and plan_validate against the same contract.
 7. Validate again. plan_build requires a current revision and render_ready draft;
    it builds offline in an isolated revision artifact without changing source
    snapshots or active pointers. CLI build/export --plan uses the same readiness gate.
@@ -92,9 +98,12 @@ PIPELINE_WORKFLOW: str = """Travel planning workflow
    browsers refresh by themselves. It never overwrites a hand-maintained snapshot;
    pass a different snapshot_name instead.
 9. On revision_conflict, reread and reconcile; never blindly retry stale writes.
-Render readiness proves offline structure/geometry only, not opening hours,
-availability, prices, travel-time feasibility or reservations. Build artifacts
-may include estimated travel times. Summarize unresolved assumptions for the user.
+Render readiness alone proves offline structure/geometry, not opening hours,
+availability, prices or reservations. Only execution_status=feasible additionally
+checks modeled time/resource constraints against recorded inputs. New orchestrated
+travel durations come only from actual map-supplier responses; no distance/speed
+fallback is used. Amap driving estimates are current, not departure forecasts.
+Summarize unresolved assumptions for the user.
 Network tools expose no keys. Network policy is chosen when starting the server,
 not a parameter a host agent can grant itself. No booking/payment/publishing tools.
 """
