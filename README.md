@@ -95,6 +95,25 @@ Server mode defaults to `127.0.0.1:8787` (`TRAVEL_PLANNER_HOST` /
 `TRAVEL_PLANNER_PORT`); override per run with `--host` and `--port`. It
 restarts on source edits unless started with `--no-reload`.
 
+### Download a PDF from the app
+
+Click **PDF** beside the trip title (desktop sidebar or mobile top bar). The
+download uses the existing A4 guidebook: overview and daily route maps, itinerary,
+reservations and option comparisons, budget, place directory and optional previews.
+It uses the current **中 / EN** selection for labels and authored bilingual fields.
+Missing authored translations retain their original text, as in the app; export
+does not call a translation service or rewrite the trip.
+
+The browser handles the PDF natively: desktop browsers download it; mobile browsers
+can download, preview, save to Files, or share using their own PDF controls. The
+planner stays open. The download is private, revision-pinned and protected by the
+same tailnet identity gate. Concurrent requests use separate disposable artifacts.
+
+PDF generation runs on the server, which needs Node and the existing Playwright
+Chromium installation (`cd web && npx playwright install chromium`). No PDF library,
+printer setup or browser extension is needed on the viewing device. The same
+language selection is available from the CLI with `travel-planner export pdf --locale zh`.
+
 ### Live refresh
 
 The backend announces plan changes over Server-Sent Events, so an open UI can

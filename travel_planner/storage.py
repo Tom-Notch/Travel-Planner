@@ -138,6 +138,7 @@ def load_trip(snapshot_dir: Path, *, draft: bool = False) -> Trip:
             "budget": budget,
             "preferences": preferences,
             "notes": notes,
+            "notes_en": trip_yaml.get("notes_en"),
             "execution": trip_yaml.get("execution"),
         },
         context={"skip_route_check": draft},
@@ -215,6 +216,8 @@ def write_trip(trip: Trip, snapshot_dir: Path) -> None:
         trip_yaml["preferences"] = trip.preferences
     if trip.notes:
         trip_yaml["notes"] = trip.notes
+    if trip.notes_en:
+        trip_yaml["notes_en"] = trip.notes_en
     if trip.execution is not None:
         trip_yaml["execution"] = trip.execution.model_dump(mode="json")
     _dump_yaml(snapshot_dir / "trip.yaml", trip_yaml)

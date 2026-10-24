@@ -74,6 +74,7 @@ from travel_planner.time_engine import (
     all_gaps,
     all_legs,
 )
+from travel_planner.web_pdf import router as pdf_router
 
 # Tolerance (degrees) for verifying that cached waypoints[0]/[-1] still match
 # the current from_place / to_place coords. Flights cross continents — a
@@ -607,6 +608,7 @@ def create_app(
         # included) runs for a request the gate rejects.
         application.add_middleware(TailscaleIdentityGate, allowed_logins=gate_logins)
     application.include_router(router)
+    application.include_router(pdf_router)
     _mount_frontend(application, frontend_dir)
     return application
 

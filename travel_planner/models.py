@@ -87,6 +87,7 @@ class Place(BaseModel):
     timezone: str | None = None
     cached_at: datetime | None = None
     notes: str = ""
+    notes_en: str | None = None
 
 
 class TimeWindow(BaseModel):
@@ -222,6 +223,7 @@ class Reservation(BaseModel):
     id: str
     type: ReservationType
     title: str
+    title_en: str | None = None
     confirmation_code: str | None = None
     booking_url: str | None = None
     cost_total: float | None = None  # USD total
@@ -230,6 +232,7 @@ class Reservation(BaseModel):
     place_id: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
     notes: str = ""
+    notes_en: str | None = None
 
 
 class Base(BaseModel):
@@ -273,6 +276,7 @@ class Trip(BaseModel):
     budget: Budget = Field(default_factory=Budget)
     preferences: dict[str, Any] = Field(default_factory=dict)
     notes: str = ""
+    notes_en: str | None = None
 
     execution: ExecutionRecord | None = None
 

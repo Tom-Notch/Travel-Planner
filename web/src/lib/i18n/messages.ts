@@ -35,6 +35,8 @@ const zh = {
 
   // Controls
   "control.language": "语言",
+  "export.pdf": "导出中文 PDF",
+  "export.hint": "按当前语言导出行程指南；在新标签页下载或预览 PDF",
   "control.mapProvider": "地图",
   "control.theme": "主题",
   "theme.light": "浅色",
@@ -155,6 +157,9 @@ const en: Record<MessageKey, string> & {
     "Backend plan changes appear here automatically; no need to reload the page.",
 
   "control.language": "Language",
+  "export.pdf": "Export English PDF",
+  "export.hint":
+    "Export the guidebook in the current language; download or preview in a new tab",
   "control.mapProvider": "Map",
   "control.theme": "Theme",
   "theme.light": "Light",

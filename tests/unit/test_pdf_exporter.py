@@ -5,6 +5,9 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
+import pytest
+
+from travel_planner.exporters.locale import PdfLocale
 from travel_planner.exporters.pdf import (
     _STATIC_MAX_MARKERS,
     _STATIC_MAX_PATHS,
@@ -15,9 +18,76 @@ from travel_planner.exporters.pdf import (
     _build_html_context,
     _build_map_specs,
     _google_maps_url,
+    _render_html,
     _street_view_click_url,
 )
 from travel_planner.models import Day, Item, ItemType, Place, TransitMode, Trip, TripMetadata
+from travel_planner.storage import load_trip, write_trip
+
+
+@pytest.mark.parametrize("locale", ["zh", "en"])
+def test_guidebook_uses_authored_language_without_modifying_source(
+    tmp_path: Path, locale: PdfLocale
+) -> None:
+    """Select translated titles, notes, places and labels, including storage roundtrip.
+
+    Args:
+        tmp_path: Disposable snapshot directory.
+        locale: Language under test.
+    """
+    trip = _sample_trip()
+    trip.metadata.title = "中文行程"
+    trip.metadata.title_en = "English trip"
+    trip.notes = "中文说明"
+    trip.notes_en = "English overview"
+    trip.days[0].title = "中文日期"
+    trip.days[0].title_en = "English day"
+    trip.days[0].notes = "中文日期说明"
+    trip.days[0].notes_en = "English day notes"
+    item = trip.days[0].items[0]
+    item.title = "中文活动"
+    item.title_en = "English activity"
+    item.notes = "中文活动说明"
+    item.notes_en = "English activity notes"
+    place = trip.places["home"]
+    place.name = "中文地点"
+    place.name_en = "English place"
+    place.notes = "中文地点说明"
+    place.notes_en = "English place notes"
+    write_trip(trip, tmp_path)
+    loaded = load_trip(tmp_path)
+    assert loaded.notes_en == "English overview"
+    assert loaded.places["home"].notes_en == "English place notes"
+    context = _build_html_context(
+        loaded,
+        map_lookup={},
+        poi_images={},
+        maps_enabled=False,
+        paper_size="A4",
+        locale=locale,
+    )
+    html = _render_html(context)
+    if locale == "en":
+        assert '<html lang="en">' in html
+        assert all(
+            text in html
+            for text in (
+                "English trip",
+                "English overview",
+                "English day",
+                "English activity notes",
+                "English place notes",
+                "Route Overview",
+            )
+        )
+        assert "中文" not in html
+    else:
+        assert '<html lang="zh-CN">' in html
+        assert all(text in html for text in ("中文行程", "中文说明", "中文活动说明", "路线总览"))
+        assert "English activity" not in html
+    assert loaded.metadata.title == "中文行程"
+    assert loaded.days[0].items[0].notes == "中文活动说明"
+    assert all(s.locale == locale for s in _build_map_specs(loaded, tmp_path, locale=locale))
 
 
 def _sample_trip() -> Trip:

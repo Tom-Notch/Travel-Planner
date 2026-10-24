@@ -10,6 +10,7 @@ import {
   getRenderer,
 } from "./mapRenderers";
 import { MobileDayDock } from "./MobileDayDock";
+import { PdfExportButton } from "./PdfExportButton";
 import { ThemeToggle } from "./ThemeToggle";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
@@ -155,6 +156,7 @@ export function MapApp() {
           <span className="min-w-0 flex-1 truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
             {loc(bundle.trip.metadata.title, bundle.trip.metadata.title_en)}
           </span>
+          <PdfExportButton className="ml-2 border-0 bg-transparent shadow-none" />
         </div>
       </div>
 
@@ -164,7 +166,7 @@ export function MapApp() {
       <main className="relative h-full w-full">
         {/* Unified control bar — language (left) · map (center) · theme (right).
             On mobile it sits just below the full-width title bar. */}
-        <div className="absolute inset-x-0 top-14 z-30 grid grid-cols-3 items-start px-2 md:top-2">
+        <div className="absolute inset-x-0 top-18 z-30 grid grid-cols-3 items-start px-2 md:top-2">
           <div className="justify-self-start">
             <LanguageToggle />
           </div>

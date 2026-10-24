@@ -13,6 +13,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
+from travel_planner.exporters.locale import PdfLocale
+
 ColumnKind = Literal["money", "minutes", "number", "bool", "text"]
 KINDS: tuple[ColumnKind, ...] = ("money", "minutes", "number", "bool", "text")
 
@@ -161,12 +163,13 @@ def option_table(reservation: Any) -> OptionTable | None:
     )
 
 
-def format_option_cell(value: Any, kind: ColumnKind) -> str:
+def format_option_cell(value: Any, kind: ColumnKind, locale: PdfLocale = "zh") -> str:
     """Format one cell for print.
 
     Args:
         value (Any): Raw option value.
         kind (ColumnKind): Column kind.
+        locale: Requested print language.
 
     Returns:
         str: Display text (``—`` for missing values).
@@ -174,6 +177,8 @@ def format_option_cell(value: Any, kind: ColumnKind) -> str:
     if value is None or value == "":
         return MISSING
     if kind == "bool":
+        if locale == "en":
+            return "Yes" if value is True else "No" if value is False else MISSING
         return "是" if value is True else "否" if value is False else MISSING
     number: float | None = (
         float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
@@ -189,12 +194,15 @@ def format_option_cell(value: Any, kind: ColumnKind) -> str:
     return str(value)
 
 
-def comparison_context(table: OptionTable, preview_rows: int = PREVIEW_ROWS) -> dict[str, Any]:
+def comparison_context(
+    table: OptionTable, preview_rows: int = PREVIEW_ROWS, *, locale: PdfLocale = "zh"
+) -> dict[str, Any]:
     """Shape a comparison for the HTML template.
 
     Args:
         table (OptionTable): Comparison to render.
         preview_rows (int, optional): Rows shown next to the booking. Defaults to PREVIEW_ROWS.
+        locale: Language for headers, authored text and boolean values.
 
     Returns:
         dict[str, Any]: ``headers``, ``total``, ``preview`` and ``rows`` (each row: ``cells``,
@@ -203,7 +211,14 @@ def comparison_context(table: OptionTable, preview_rows: int = PREVIEW_ROWS) -> 
     rows: list[dict[str, Any]] = [
         {
             "cells": [
-                format_option_cell(row.get(column.key), column.kind) for column in table.columns
+                format_option_cell(
+                    row.get(f"{column.key}_en", row.get(column.key))
+                    if locale == "en"
+                    else row.get(column.key),
+                    column.kind,
+                    locale,
+                )
+                for column in table.columns
             ],
             "chosen": row["id"] == table.chosen_id,
             "url": row.get("url") if isinstance(row.get("url"), str) else None,
@@ -212,7 +227,10 @@ def comparison_context(table: OptionTable, preview_rows: int = PREVIEW_ROWS) -> 
         for row in table.rows
     ]
     return {
-        "headers": [column.label for column in table.columns],
+        "headers": [
+            column.label_en or column.label if locale == "en" else column.label
+            for column in table.columns
+        ],
         "numeric": [column.kind != "text" for column in table.columns],
         "total": table.total,
         "preview": rows[:preview_rows],

@@ -129,6 +129,13 @@ When the user says _"plan my trip"_ / _"add a museum to day 2"_ / _"what's the g
    the overview and each day when `GOOGLE_MAPS_API_KEY` is set, plus optional
    Street View POI thumbnails.
 
+   The webpage's **PDF** button calls the same exporter, in the active UI language
+   (`zh` / `en`), on desktop and mobile. Reuse this A4 layout rather than creating a
+   separate web-only print format. `GET /api/export/pdf?locale=...&revision=...`
+   pins the displayed source and returns a native PDF attachment; the CLI accepts
+   `--locale`. Populate authored `*_en` fields when preparing bilingual trip content;
+   export selects them deterministically and falls back to original text when absent.
+
 ### Edit phase (the killer feature)
 
 When the user asks to add/move/remove items:
