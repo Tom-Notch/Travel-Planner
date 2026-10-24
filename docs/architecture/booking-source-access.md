@@ -12,8 +12,9 @@ acquisition. Never label an indicative price or sandbox fixture a live quote.
 
 ## Implemented named-source research (October 24 follow-up)
 
-`booking_search` is now an MCP tool using maintained Apify actors through the
-existing `httpx` dependency; no custom browser scraper or new SDK is required.
+`booking_search` is now an MCP tool using maintained Apify actors and, for
+Shenzhou, the official anonymous mobile endpoint through the existing `httpx`
+dependency; no custom browser scraper or new SDK is required.
 It does not book, pay, upgrade an account, use the user's browser, or activate a
 trip. Server-owned `--allow-network` is still required. Before a new actor run,
 the adapter verifies a non-paying FREE account and existing free allowance.
@@ -58,7 +59,7 @@ FREE-tier per-result price differed from the promotional lower tier price.
 
 Call `booking_search` with a typed `BookingQuery`. Flights default to Skyscanner;
 hotel/car queries default to KAYAK. An unsupported platform/kind pairing fails
-explicitly, never substitutes Google. Hotels/cars require explicit source location
+explicitly, never substitutes Google. KAYAK queries require explicit source location
 slugs such as `Los-Angeles,CA-c16078` or `LAX-a3072`. Rentals additionally require
 pickup/return times and driver age; there is no silently assumed age.
 
@@ -87,10 +88,71 @@ instead of the legacy numeric-total-only interface. Google Flights' historical
 multi-person price semantics still need an independent audit; this follow-up does
 not claim it as a verified whole-party comparison source.
 
-Airbnb, Ctrip, eHi and Shenzhou **remain outside this implemented adapter**. The
-earlier access probes below describe their actual boundaries. Login-dependent
-sources require a separately arranged authorized session, not silent access to
-the user's browser. This change does not claim all booking platforms are solved.
+## Additional Airbnb / Trip.com acquisition
+
+The same `booking_search` adapter now also accepts `kind=home` (Airbnb by default)
+and `kind=hotel, platform=tripcom` (explicit international Trip.com source, one
+room). Location is a city/search string for these sources, not a KAYAK URL slug.
+They reuse the same network/free-allowance policy, run receipts, cache, provenance,
+and existing comparison-table metadata; no second scraping framework is added.
+
+Actual follow-up searches on October 24, 2026:
+
+- `tri_angle/airbnb-scraper`: three dated Los Angeles listings for November 13–15,
+  one adult. Two rows returned totals explicitly described as calculated estimates
+  (USD 112 / 243); those retain listed amounts but **no** matching-request total.
+  The third returned an explicit USD 2,441.45 total and tax breakdown. All still
+  require privacy/bed, missing fee and cancellation verification; none is certified
+  checkout-comparable. Dorm/room labels are preserved, never assumed entire homes.
+- `zen-studio/ctrip-hotel-prices-scraper`: Shanghai, same dates, one adult, one room,
+  CNY. Actual rate plans included room/bed details, a CNY 738 tax-inclusive stay
+  total, breakfast, payment/deposit information and a hotel-local cancellation
+  deadline. The real MCP request retrieved a rate row and reused it on repeat.
+  Rate capacity (`guests`) is not mistaken for requested occupancy (`adults`).
+  Original nightly prices are not multiplied to manufacture a stay total.
+
+**Trip.com is not silently substituted for domestic Ctrip.** The actor returns
+Trip.com hotel links plus optional domestic Ctrip reference links. Rates remain
+attributed to `tripcom` and warn that domestic inventory parity is unverified.
+An explicit unsupported `platform=ctrip` request fails instead of calling Trip.com.
+Final checkout/inventory verification is still required even when detailed terms
+and a tax-inclusive source amount are available.
+
+### Shenzhou anonymous daily-rate acquisition
+
+`kind=car, platform=shenzhou` uses the official mobile site's read-only
+`/resource/carrctapi/order/chooseCar/v3` query through `m.zuche.com/api/gw.do`.
+The correct form-encoded DTO was observed in a fresh isolated mobile-browser
+search, then tested directly without cookies, tokens or login. An initial
+incorrect DTO returned `BASE001`; that was a request-shape error, not a service
+outage or proof of an authentication requirement. No partner API approval is
+claimed. The Apify bearer-authenticated client is never reused for this host.
+
+Require explicit `shenzhou_location` pickup/return city IDs and a **GCJ-02**
+pickup search point (not unconverted WGS-84), CNY, driver age, and China-local
+pickup/return clocks. The anonymous endpoint does not apply requested driver age
+or certify exact final branch/time availability. These remain explicit unknowns.
+Source city IDs/coordinates must be resolved before searching; names are not
+silently mapped to guessed IDs. A different return-city ID is query context, not
+evidence that a particular one-way product is bookable.
+
+Actual Beijing Capital Airport T3 search, November 13–15, 2026, noon pickup/return:
+five department groups were returned by the public source. The MCP adapter limits
+returned candidates as requested and retains model/branch provenance. Examples
+include CNY 163 **per day**, not a CNY 326 all-in rental quote. Comparison metadata
+has a separate daily-price column. Insurance, mandatory fees, deposit and driver
+eligibility stay unverified; `price_total` remains null and `comparable=false`.
+The direct adapter shares the four-hour query cache and writer lock, requires
+server-owned network access, but does not require an Apify token or use its credit.
+
+### Remaining authenticated access
+
+Domestic Ctrip and eHi **remain outside the implemented adapter**.
+A fresh isolated headless eHi request to `/Booking/Step2` redirected to its
+phone-number login flow. Login is deferred until the owner is available; no user
+browser, cookies, verification code, registration or order was accessed/submitted.
+Login-dependent sources require a separately arranged authorized session.
+This change does not claim all booking platforms are solved.
 
 ## Original direct-headless probes (before the actor integration)
 

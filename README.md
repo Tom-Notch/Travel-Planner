@@ -226,7 +226,8 @@ the model, search scope, persisted evidence and acceptance criteria; see
 [booking-source access](docs/architecture/booking-source-access.md) for the
 verified headless/API boundaries of flight, lodging and car-rental research.
 
-`booking_search` researches Skyscanner flights and KAYAK hotels/cars through
+`booking_search` researches Skyscanner flights, KAYAK hotels/cars, Airbnb homes
+and explicit Trip.com hotel rate plans (one room) through
 maintained Apify actors using the existing free allowance (`APIFY_TOKEN` and
 server-owned network access required). The tool returns resumable source
 evidence and metadata for the existing booking comparison tables, never makes
@@ -234,6 +235,12 @@ bookings, and never silently substitutes another platform. Source-listed prices
 retain unknown fees/terms; incomplete rows do not count as verified comparable
 alternatives. The legacy `flights search` also defaults to Skyscanner; use
 `--platform google_flights` to explicitly choose Google instead.
+Airbnb calculated estimates remain explicitly unverified. Trip.com rate evidence
+is not relabeled as domestic Ctrip inventory. `platform=shenzhou, kind=car`
+also queries the official anonymous mobile endpoint without Apify credentials;
+explicit city IDs, a GCJ-02 pickup point, China-local clocks and CNY are required.
+Its daily rates are separate columns, never manufactured all-in rental totals.
+Domestic Ctrip and eHi authenticated access remain separate; eHi login is deferred.
 
 ## Snapshots
 

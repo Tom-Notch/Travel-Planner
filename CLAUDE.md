@@ -19,13 +19,20 @@ Preserve requested booking sources: Skyscanner flights, KAYAK hotels/cars, Airbn
 homes, and Ctrip/eHi/Shenzhou domestically. A bot block, login page, search link,
 actor listing or sandbox response is not a verified comparable quote. Consult
 `docs/architecture/booking-source-access.md` before claiming source coverage.
-Use `booking_search` for implemented Skyscanner/KAYAK acquisition. Repeat the
+Use `booking_search` for Skyscanner/KAYAK, Airbnb homes, explicit Trip.com
+hotel rate plans and Shenzhou public daily-rate listings. Repeat the
 same pending query to resume without starting another run. Merge its metadata
 into the matching reservation's existing options, preserving all other fields.
 Unverified rows remain `comparable=false` and cannot satisfy a minimum verified
 comparison count. Hotel member/private rates are excluded; source-listed amounts
 are not all-in checkout guarantees. The adapter only uses verified existing free
-Apify allowance; Airbnb/Ctrip/eHi/Shenzhou are not yet integrated.
+Apify allowance. Airbnb actor-calculated estimates are not source-confirmed
+totals. Trip.com is the international source, not domestic Ctrip inventory parity.
+Shenzhou uses the official anonymous mobile endpoint, not an Apify actor. Require
+source-resolved city IDs, a GCJ-02 pickup point, China-local pickup/return clocks
+and CNY. Display daily rates separately; do not multiply them into rental totals.
+Domestic Ctrip/eHi authenticated access is not integrated. eHi requires a human login;
+never open a user browser or reuse their cookies silently.
 
 When this project's MCP server is connected, prefer its typed draft tools,
 resources, and workflow prompt over hand-editing YAML or constructing shell

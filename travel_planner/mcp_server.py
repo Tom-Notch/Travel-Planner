@@ -123,9 +123,15 @@ def build_server(
 
     @server.tool(annotations=network_read)
     def booking_search(query: BookingQuery, refresh: bool = False) -> BookingSearchResult:
-        """Research Skyscanner flights or KAYAK hotels/cars using existing free allowance.
+        """Research named-source flights, hotels, rentals and homes without booking.
 
         Exact-source selection, no silent Google substitution, booking or payment.
+        Supported: Skyscanner flights, KAYAK hotels/cars, Airbnb homes and
+        Trip.com hotel room/rate plans (one room). Trip.com is explicitly the
+        international source, not a claim of domestic Ctrip inventory parity.
+        Shenzhou cars use an official anonymous endpoint, no Apify credential:
+        supply shenzhou_location city IDs and GCJ-02 pickup point, China-local
+        clocks and CNY. Returned daily prices are not all-in rental totals.
         Pending means repeat this SAME query to resume, not that no offers exist.
         Refresh starts a new search only after a terminal previous run. Results
         include metadata.options and option_columns for the existing comparison
@@ -137,7 +143,7 @@ def build_server(
 
         Args:
             query: Explicit dates, airports/locations, occupancy and rental conditions.
-            refresh: Explicitly refresh a terminal cached search, consuming free allowance.
+            refresh: Refresh terminal research; actor sources consume free allowance.
 
         Returns:
             Resumable source research with honest unknowns and reusable table rows.
