@@ -10,12 +10,14 @@ import argparse
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import MCPServerError, ResourceError, ToolError
 from mcp.types import ToolAnnotations
 
+from travel_planner.decisions import CandidateScores, ConfiguredDecisions, JevDecisions
 from travel_planner.mcp_workflow import (
     DEFAULT_WALK_MAX_METERS,
     AnchorResult,
@@ -28,6 +30,7 @@ from travel_planner.mcp_workflow import (
     WorkflowError,
 )
 from travel_planner.models import TransitMode, TripMetadata
+from travel_planner.orchestration import PlanOrchestrator
 from travel_planner.pipeline import (
     PIPELINE_WORKFLOW,
     ActivationResult,
@@ -37,6 +40,13 @@ from travel_planner.pipeline import (
     ProviderChoice,
     RefreshResult,
 )
+from travel_planner.planning_models import (
+    ExecutionCheck,
+    PlanningOutcome,
+    PlanningProblem,
+    VisitCandidate,
+)
+from travel_planner.planning_routes import RouteFetcher as PlanningRouteFetcher
 
 
 @contextmanager
@@ -66,16 +76,25 @@ def _expected_errors(error_type: type[MCPServerError]) -> Iterator[None]:
 
 
 def build_server(
-    workspace: Path, *, allow_network: bool = False, max_provider_calls: int = 8
+    workspace: Path,
+    *,
+    allow_network: bool = False,
+    max_provider_calls: int = 8,
+    planning_route_fetcher: PlanningRouteFetcher | None = None,
 ) -> MCPServer[None]:
     """Bind tools to one explicit local workspace.
 
     Only the explicit ``plan_activate`` tool changes the UI's active snapshot.
     """
     pipeline: PlanPipeline = PlanPipeline(
-        workspace, allow_network=allow_network, max_provider_calls=max_provider_calls
+        workspace,
+        allow_network=allow_network,
+        max_provider_calls=max_provider_calls,
     )
     store: DraftStore = pipeline.store
+    orchestrator: PlanOrchestrator = PlanOrchestrator(
+        pipeline, route_fetcher=planning_route_fetcher
+    )
     server: MCPServer[None] = MCPServer(
         "travel-planner", instructions=PIPELINE_WORKFLOW, version="0.1.0", log_level="WARNING"
     )
@@ -211,6 +230,84 @@ def build_server(
         """
         with _expected_errors(ToolError):
             return pipeline.routes_refresh(plan_id, expected_revision, provider)
+
+    @server.tool(annotations=network_write)
+    def plan_orchestrate(
+        plan_id: str,
+        expected_revision: str,
+        problem: PlanningProblem,
+        provider: ProviderChoice = "auto",
+        retry_failed_routes: bool = False,
+    ) -> PlanningOutcome:
+        """Construct a feasible trajectory from typed candidates and real supplier routes.
+
+        Code owns spatial/time continuity, meal coverage, required visits,
+        precedence, budget and parked vehicles. The model supplies researched
+        candidates, not fabricated routes. Network follows server startup policy.
+        A run checkpoint preserves acquired evidence. Resume reconciles revisions;
+        missing evidence is not a proof of infeasibility. Does not activate the UI.
+
+        Args:
+            plan_id: Explicit draft ID.
+            expected_revision: Last observed draft revision.
+            problem: Boundary states, researched candidate bank and constraints.
+            provider: Map supplier or regional automatic choice.
+            retry_failed_routes: Re-query prior supplier failures; ordinary resume skips them.
+
+        Returns:
+            PlanningOutcome: Feasible witness or actionable unresolved outcome.
+        """
+        with _expected_errors(ToolError):
+            return orchestrator.orchestrate(
+                plan_id,
+                expected_revision,
+                problem,
+                provider,
+                retry_failed_routes=retry_failed_routes,
+            )
+
+    @server.tool(annotations=network_read)
+    def plan_score_candidates(
+        preferences: str,
+        candidates: list[VisitCandidate],
+        backend: Literal["configured", "jev"] = "configured",
+    ) -> CandidateScores:
+        """Score preference fit, never availability, routes or feasibility.
+
+        Args:
+            preferences: User preference text, not a full conversation transcript.
+            candidates: Known options with source descriptions.
+            backend: Configured utilities or explicit server-authorized Jev calls.
+
+        Returns:
+            CandidateScores: Typed scores usable as planning candidate utilities.
+        """
+        with _expected_errors(ToolError):
+            if backend == "configured":
+                return ConfiguredDecisions().score(preferences, candidates)
+            if not pipeline.allow_network:
+                raise WorkflowError("network_disabled: enable server network access for Jev")
+            try:
+                return JevDecisions(pipeline.settings().TYPESAFE_API_KEY).score(
+                    preferences, candidates
+                )
+            except ValueError as exc:
+                raise WorkflowError(str(exc)) from None
+
+    @server.tool(annotations=read)
+    def plan_check_execution(plan_id: str) -> ExecutionCheck:
+        """Independently check the current itinerary against its execution contract offline.
+
+        Legacy plans return not_configured, never an unearned feasible label.
+
+        Args:
+            plan_id: Explicit draft or snapshot ID.
+
+        Returns:
+            ExecutionCheck: Constraint findings for current content.
+        """
+        with _expected_errors(ToolError):
+            return orchestrator.check(plan_id)
 
     @server.tool(annotations=artifact_write)
     def plan_build(plan_id: str, expected_revision: str) -> BuildArtifact:

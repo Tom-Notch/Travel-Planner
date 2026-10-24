@@ -52,6 +52,7 @@ from travel_planner.config import (
     active_snapshot_dir,
     detect_map_provider,
 )
+from travel_planner.execution import check_execution
 from travel_planner.identity_gate import TailscaleIdentityGate
 from travel_planner.live_updates import (
     SSE_HEADERS,
@@ -70,7 +71,6 @@ from travel_planner.storage import (
 )
 from travel_planner.street_view import LocationPreviewResolver
 from travel_planner.time_engine import (
-    HaversineFallback,
     all_gaps,
     all_legs,
 )
@@ -321,13 +321,13 @@ def get_trip(request: Request) -> JSONResponse:
     )
     trip: Trip = _read_snapshot(snap_dir)
     _strip_stale_waypoints(trip)
-    provider = HaversineFallback()  # v1 fallback; Google Distance Matrix wired later
-    legs = all_legs(trip, provider)
+    legs = all_legs(trip)
     gaps = all_gaps(trip)
     payload: dict[str, object] = {
         "trip": trip.model_dump(mode="json"),
         "legs": {k: [leg.model_dump(mode="json") for leg in v] for k, v in legs.items()},
         "gaps": [g.model_dump(mode="json") for g in gaps],
+        "execution_check": check_execution(trip).model_dump(mode="json"),
         **plan_revision.to_payload(),
     }
     return JSONResponse(payload)
@@ -453,14 +453,11 @@ def get_day(day_date: str) -> dict[str, object]:
     if not day:
         raise HTTPException(status_code=404, detail=f"no day for {day_date}")
 
-    from travel_planner.time_engine import compute_gaps_for_day, compute_legs_for_day
+    from travel_planner.time_engine import compute_gaps_for_day, recorded_legs_for_day
 
-    provider = HaversineFallback()
     return {
         "day": day.model_dump(mode="json"),
-        "legs": [
-            leg.model_dump(mode="json") for leg in compute_legs_for_day(day, trip.places, provider)
-        ],
+        "legs": [leg.model_dump(mode="json") for leg in recorded_legs_for_day(day)],
         "gaps": [g.model_dump(mode="json") for g in compute_gaps_for_day(day)],
         "places": {
             i.place_id: trip.places[i.place_id].model_dump(mode="json")

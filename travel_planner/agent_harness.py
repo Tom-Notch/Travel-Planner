@@ -31,7 +31,11 @@ DOMAIN: str = "travel"
 SERVER_MODULE: str = "travel_planner.mcp_server"
 PROMPT_NAME: str = "plan_trip_workflow"
 OUTPUT_SUBDIR: Path = Path("plans/output")
-SERVER_CREDENTIAL_NAMES: tuple[str, ...] = ("GOOGLE_MAPS_API_KEY", "AMAP_SERVICE_KEY")
+SERVER_CREDENTIAL_NAMES: tuple[str, ...] = (
+    "GOOGLE_MAPS_API_KEY",
+    "AMAP_SERVICE_KEY",
+    "TYPESAFE_API_KEY",
+)
 StopStatus = Literal[
     "final",
     "budget_exhausted",
@@ -412,6 +416,14 @@ def _record_evidence(
         if name in {"plan_create", "plan_replace_draft", "routes_refresh"}:
             item["validated_after_edit"] = False
             item["revision"] = data.get("revision")
+            item["execution_check"] = None
+        if name == "plan_orchestrate":
+            item["revision"] = data.get("revision")
+            item["execution_check"] = data.get("check")
+            item["execution_revision"] = data.get("revision")
+        if name == "plan_check_execution":
+            item["execution_check"] = data
+            item["execution_revision"] = data.get("revision")
         if name in {
             "plan_get",
             "plan_create",

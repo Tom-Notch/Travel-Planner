@@ -106,6 +106,7 @@ class Settings(BaseSettings):
 
     # LLM polish (optional)
     ANTHROPIC_API_KEY: str = ""
+    TYPESAFE_API_KEY: str = ""
 
     # Travel APIs (optional, used only for price refresh workflows)
     DUFFEL_API_KEY_LIVE: str = ""

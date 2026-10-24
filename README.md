@@ -166,6 +166,30 @@ Network access is operator opt-in, not an ordinary tool argument.
 See [MCP workflows](docs/architecture/mcp-workflows.md) for the 11-768 course
 mapping, tool catalog, synthetic demonstration, and integration boundaries.
 
+### Constraint-driven orchestration
+
+`plan_orchestrate` takes typed daily initial/final states, researched candidate
+visits, lunch/dinner windows, precedence, modes and recorded costs. Application
+code requests actual Google/Amap routes, constructs a continuous timed itinerary,
+checks it independently, and commits against the inspected revision. Unknown
+travel times are never replaced by distance/speed estimates. Repeating the same
+request resumes checkpointed evidence and reconciles an already completed write.
+
+`plan_check_execution` rechecks the current editable plan offline; subsequent
+invalidating edits prevent build/activation. Legacy plans remain readable but are
+not relabeled executable. The app distinguishes checked conditions, execution
+conflicts and plans not yet checked. Availability/price inputs still need evidence.
+
+`plan_score_candidates` has replaceable `configured` and `jev` backends. Jev uses
+the optional official SDK (`uv pip install -e '.[dev,mcp,jev]'`) and server-side
+`TYPESAFE_API_KEY`; it scores preference fit, never physical feasibility. The
+configured backend is deterministic, not a pretend live-model evaluation.
+
+See [constraint orchestration](docs/architecture/constraint-orchestration.md) for
+the model, search scope, persisted evidence and acceptance criteria; see
+[booking-source access](docs/architecture/booking-source-access.md) for the
+verified headless/API boundaries of flight, lodging and car-rental research.
+
 ## Snapshots
 
 Multiple plan variants live under `plans/snapshots/`:

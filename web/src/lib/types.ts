@@ -218,6 +218,11 @@ export interface TripBundle {
   trip: Trip;
   legs: Record<string, Leg[]>; // keyed by day date
   gaps: GapWarning[];
+  execution_check?: {
+    status: "not_configured" | "feasible" | "invalid";
+    issues: string[];
+    scope: string;
+  };
   /**
    * Content revision hashed before the server read this payload, so the data is
    * never older than it. Absent from older backends.

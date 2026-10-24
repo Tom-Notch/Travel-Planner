@@ -30,6 +30,14 @@ Notability copies and annotations are not included in this repository.
 
 ## Contracts
 
+The [constraint orchestration](constraint-orchestration.md) path adds
+`plan_orchestrate`, which constructs a timed state trajectory from a finite
+candidate bank using actual supplier routing responses. `plan_check_execution`
+checks the current editable trip against its server-owned persisted contract.
+Its feasible label is distinct from legacy render readiness.
+`plan_score_candidates` optionally uses Jev for preference matching; application
+code still owns all physical constraints.
+
 - The server owns one explicit absolute workspace root. A tool supplies plan
   IDs, not arbitrary file paths. The active-snapshot pointer is not authority.
 - Inspection is draft-aware and offline. Reading a plan must not silently
@@ -152,8 +160,9 @@ trajectory. Test invalid IDs, stale revisions, invalid dates/references, and
 recovery after an error as well as successful edits.
 
 This implementation does not certify live provider reliability, real-model
-tool selection, booking success, or complete temporal feasibility. Optimization
-is not yet an MCP capability. The new validated build/export paths share the
+tool selection, booking success, or real-world availability. The new
+`plan_orchestrate` capability searches for a modeled-feasible witness, not a
+globally optimal tour. The validated build/export paths share the
 draft pipeline; existing active-snapshot UI editing is not automatically
 migrated. Offline host/protocol trajectories and injected provider tests are
 execution evidence, not a live-model or real-travel benchmark.

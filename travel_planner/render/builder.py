@@ -16,8 +16,9 @@ import shutil
 from pathlib import Path
 
 from travel_planner.connections import attach_connections
+from travel_planner.execution import check_execution
 from travel_planner.storage import load_trip
-from travel_planner.time_engine import HaversineFallback, all_gaps, all_legs
+from travel_planner.time_engine import all_gaps, all_legs
 
 
 def build_static(snapshot_dir: Path, output_dir: Path, *, web_root: Path | None = None) -> None:
@@ -26,15 +27,18 @@ def build_static(snapshot_dir: Path, output_dir: Path, *, web_root: Path | None 
     data_dir.mkdir(exist_ok=True)
 
     trip = load_trip(snapshot_dir)
+    execution = check_execution(trip)
+    if execution.status == "invalid":
+        raise ValueError("execution_not_feasible: " + "; ".join(execution.issues))
     attach_connections(trip, snapshot_dir)
-    provider = HaversineFallback()
-    legs = all_legs(trip, provider)
+    legs = all_legs(trip)
     gaps = all_gaps(trip)
 
     payload = {
         "trip": trip.model_dump(mode="json"),
         "legs": {k: [leg.model_dump(mode="json") for leg in v] for k, v in legs.items()},
         "gaps": [g.model_dump(mode="json") for g in gaps],
+        "execution_check": execution.model_dump(mode="json"),
     }
     web_dist = (web_root if web_root is not None else Path("web")) / "dist"
     if web_dist.exists():
