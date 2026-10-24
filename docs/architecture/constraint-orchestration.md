@@ -46,6 +46,13 @@ execute this fixed pipeline; no new framework dependency is introduced.
   when the vehicle is at the traveler; its location persists across transitions.
 - Candidates are not routes. Clients cannot supply supplier evidence or change a
   previously installed execution contract through ordinary draft replacement.
+- Multi-day problems declare `lodging_by_night` explicitly when the draft has no
+  lodging yet; an arbitrary terminal place is never inferred to be a hotel.
+- Costs are whole-party USD cents. Candidate costs must match linked reservation
+  and confirmed-item totals (per-person prices are multiplied by party size).
+  Non-USD accounting and category caps require an explicit model and currently
+  return actionable errors. The trip ceiling includes its configured contingency:
+  spendable cost is at most `ceiling / (1 + buffer_pct)`.
 
 ## Execution and state
 
@@ -54,8 +61,9 @@ cost, vehicle location and scheduled actions. Daily terminal states must satisfy
 the final place/deadline; the next day starts at the preceding final place unless
 an explicitly modeled overnight movement connects them.
 
-The initial implementation finds a feasible plan and uses candidate utility to
-order search. It reports its search scope rather than calling the result globally
+The initial implementation finds the first feasible plan, prioritizing earliest
+window deadlines; utility breaks deadline ties. It does not optimize utilization
+of long idle periods. It reports its search scope rather than calling the result globally
 optimal. Optional candidate omission is explicit; required candidates and meals
 cannot be silently dropped. Impossible, unsupported and evidence-incomplete cases
 are different outcomes.
@@ -73,12 +81,27 @@ validates it independently, then commits once with compare-and-swap. Build and
 activation continue through PlanPipeline. Checkpoint the problem, route evidence
 and stage events privately under `plans/output/planning-runs/`; resume must inspect
 the current revision instead of replaying writes. Reads never call suppliers.
+Supplier failures are checkpointed as negative query results too, so a small
+provider budget can advance past failed modes on the next request. Ordinary resume
+does not repeat those paid requests; `retry_failed_routes=true` explicitly refreshes
+negative results after a transient outage. It retains positive evidence. Network
+and call-budget refusals are not cached as supplier failures. `search_exhausted`
+means the search frontier was not checkpointed: reduce the candidate bank or
+increase the server-side search budget; unchanged retries do not resume it.
 
 Attach the execution contract and server-owned route evidence to the draft and
 snapshot so a subsequent edit is checked against the same rules. Existing legacy
 snapshots remain readable but are not relabeled execution-certified. An execution
 check is revision-specific and proves modeled constraints against recorded input
 evidence, not hotel inventory, prices or opening hours beyond that evidence.
+The same contract reconciles current dates, timezones, bookings, lodging and budget
+on admission and every edit re-check. Confirmed source item identity and booking
+metadata survive replanning. Other unbooked itinerary items are replaced; retain
+desired visits by including them in the candidate bank. Day notes are preserved.
+Local snapshots and private evidence files remain trusted local storage, not a
+signed response archive: response hashes are diagnostics, not supplier signatures.
+Concurrent identical requests are not a distributed job queue; route forecasts
+are recorded estimates without live inventory or automatic freshness guarantees.
 
 ## Model boundary
 

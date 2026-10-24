@@ -12,10 +12,9 @@ import hashlib
 import json
 import os
 import tempfile
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 
@@ -30,8 +29,9 @@ from travel_planner.mcp_workflow import (
     lodging_by_night,
     require_id,
 )
-from travel_planner.models import Base, BookingStatus, Day, ItemType, ReservationType
+from travel_planner.models import Base, Day
 from travel_planner.pipeline import PlanPipeline, Provider, ProviderChoice
+from travel_planner.planning_contract import contract_issues
 from travel_planner.planning_models import (
     ExecutionCheck,
     ExecutionRecord,
@@ -124,6 +124,29 @@ class PlanningRun:
             key: value.model_dump(mode="json") for key, value in sorted(routes.items())
         }
         _atomic_write(self.directory / "routes.json", json.dumps(payload, indent=2))
+
+    def failed_queries(self) -> set[str]:
+        """Load negative routing results for this exact request.
+
+        Returns:
+            set[str]: Queries already attempted, excluding budget/network refusals.
+        """
+        path = self.directory / "failed-queries.json"
+        try:
+            payload = json.loads(path.read_text())
+        except (OSError, json.JSONDecodeError):
+            return set()
+        return (
+            {key for key in payload if isinstance(key, str)} if isinstance(payload, list) else set()
+        )
+
+    def save_failed_queries(self, queries: set[str]) -> None:
+        """Persist negative results so bounded retries can reach new queries.
+
+        Args:
+            queries: Exact request fingerprints that failed at the supplier.
+        """
+        _atomic_write(self.directory / "failed-queries.json", json.dumps(sorted(queries)))
 
     def event(self, stage: str, **details: Any) -> None:
         """Append one stage event; events are diagnostic and never replayed.
@@ -259,120 +282,7 @@ class PlanOrchestrator:
         Raises:
             WorkflowError: When the problem contradicts the draft.
         """
-        issues: list[str] = []
-        references: set[str] = {candidate.place_id for candidate in problem.candidates}
-        for boundary in problem.days:
-            references |= {boundary.start_place_id, boundary.end_place_id}
-            if boundary.vehicle_place_id is not None:
-                references.add(boundary.vehicle_place_id)
-            if boundary.vehicle_end_place_id is not None:
-                references.add(boundary.vehicle_end_place_id)
-            if not draft.metadata.start_date <= boundary.date <= draft.metadata.end_date:
-                issues.append(f"day {boundary.date}: outside trip dates")
-        issues.extend(
-            f"place {reference!r}: not in draft places"
-            for reference in sorted(references)
-            if reference not in draft.places
-        )
-        issues.extend(
-            f"place {reference!r}: confirmed coordinates missing"
-            for reference in sorted(references)
-            if reference in draft.places
-            and (draft.places[reference].lat is None or draft.places[reference].lng is None)
-        )
-        planned: set[date] = {boundary.date for boundary in problem.days}
-        expected = {
-            draft.metadata.start_date + timedelta(days=offset)
-            for offset in range((draft.metadata.end_date - draft.metadata.start_date).days + 1)
-        }
-        if planned != expected:
-            issues.append("daily boundaries must cover every trip date")
-        issues.extend(
-            f"day {day.date}: existing itinerary day is not covered by the problem"
-            for day in draft.days
-            if day.date not in planned
-        )
-        lodging: dict[date, str]
-        lodging, _, _ = lodging_by_night(draft)
-        for boundary in problem.days:
-            before: str | None = lodging.get(boundary.date - timedelta(days=1))
-            tonight: str | None = lodging.get(boundary.date)
-            if before is not None and boundary.start_place_id != before:
-                issues.append(f"day {boundary.date}: must start at last night's lodging {before!r}")
-            if tonight is not None and boundary.end_place_id != tonight:
-                issues.append(f"day {boundary.date}: must end at tonight's lodging {tonight!r}")
-            for slot, hour in (("lunch", 12), ("dinner", 19)):
-                at = datetime.combine(boundary.date, time(hour), ZoneInfo(boundary.timezone))
-                if (
-                    boundary.start.timestamp() <= at.timestamp() < boundary.end_by.timestamp()
-                    and slot not in {meal.slot for meal in boundary.meals}
-                ):
-                    issues.append(f"day {boundary.date}: missing {slot} requirement")
-        candidates = {
-            candidate.source_item_id or candidate.id: candidate for candidate in problem.candidates
-        }
-        reservations = {
-            candidate.reservation_id: candidate
-            for candidate in problem.candidates
-            if candidate.reservation_id is not None
-        }
-        for day in draft.days:
-            for item in day.items:
-                if item.booking_status not in {
-                    BookingStatus.RESERVED,
-                    BookingStatus.CONFIRMED,
-                    BookingStatus.COMPLETED,
-                }:
-                    continue
-                candidate = candidates.get(item.id)
-                if candidate is None or item.type in {ItemType.FLIGHT, ItemType.TRANSIT}:
-                    issues.append(
-                        f"locked item {item.id}: explicit candidate/transport model required"
-                    )
-                    continue
-                if not candidate.required or candidate.place_id != item.place_id:
-                    issues.append(f"locked item {item.id}: preserve required status and place")
-                locked_start = item.scheduled_start
-                if (
-                    locked_start is None
-                    and item.time_window is not None
-                    and item.time_window.start is not None
-                ):
-                    locked_start = datetime.combine(
-                        day.date, item.time_window.start, ZoneInfo(day.primary_timezone)
-                    )
-                if locked_start is None or not all(
-                    window.start.timestamp() == locked_start.timestamp()
-                    and window.end.timestamp()
-                    == locked_start.timestamp() + candidate.duration_seconds
-                    for window in candidate.windows
-                ):
-                    issues.append(f"locked item {item.id}: preserve the exact booked time window")
-        recorded_fixed_cost = 0
-        for reservation in draft.reservations:
-            if reservation.type in {ReservationType.ACTIVITY, ReservationType.RESTAURANT}:
-                candidate = reservations.get(reservation.id)
-                if candidate is None or not candidate.required:
-                    issues.append(f"reservation {reservation.id}: required candidate missing")
-            elif reservation.type in {ReservationType.FLIGHT, ReservationType.TRANSIT}:
-                issues.append(f"reservation {reservation.id}: explicit transport model required")
-            elif reservation.type == ReservationType.RENTAL_CAR:
-                issues.append(f"reservation {reservation.id}: rental pickup/dropoff model required")
-            else:
-                price = reservation.cost_total
-                if price is None and reservation.cost_per_person is not None:
-                    price = reservation.cost_per_person * max(1, len(draft.people))
-                if price is not None:
-                    recorded_fixed_cost += round(price * 100)
-                elif problem.budget_cents is not None:
-                    issues.append(f"reservation {reservation.id}: cost missing under total budget")
-        if problem.fixed_cost_cents < recorded_fixed_cost:
-            issues.append("fixed costs omit recorded lodging/rental/other reservation prices")
-        if draft.budget.total_ceiling_usd is not None and (
-            problem.budget_cents is None
-            or problem.budget_cents > round(draft.budget.total_ceiling_usd * 100)
-        ):
-            issues.append("planning budget must preserve the trip's total ceiling")
+        issues = contract_issues(draft, problem, execution_phase=False)
         if issues:
             raise WorkflowError("invalid_problem: " + "; ".join(issues))
 
@@ -388,6 +298,19 @@ class PlanOrchestrator:
             DraftTrip: Proposed draft carrying the witness as its execution contract.
         """
         existing: dict[date, DraftDay] = {day.date: day for day in draft.days}
+        sources = {item.id: item for day in draft.days for item in day.items}
+        candidates = {candidate.id: candidate for candidate in record.problem.candidates}
+        for scheduled in record.schedule:
+            for action in scheduled.actions:
+                candidate = candidates.get(action.candidate_id or "")
+                if candidate is not None:
+                    source = (
+                        sources.get(candidate.source_item_id or "")
+                        or sources.get(action.id)
+                        or sources.get(candidate.id)
+                    )
+                    if source is not None:
+                        action.id = source.id
         rendered: list[Day] = render_schedule(record)
         days: list[DraftDay] = []
         day: Day
@@ -395,6 +318,21 @@ class PlanOrchestrator:
             items: list[DraftItem] = [
                 DraftItem.model_validate(item.model_dump()) for item in day.items
             ]
+            for item in items:
+                source = sources.get(item.id)
+                if source is not None:
+                    for field in (
+                        "booking_status",
+                        "confirmation_code",
+                        "booking_url",
+                        "notes",
+                        "notes_en",
+                        "title_en",
+                        "icon",
+                        "cost_estimate_per_person",
+                    ):
+                        setattr(item, field, getattr(source, field))
+                    item.tags = sorted(set(item.tags) | set(source.tags))
             base: DraftDay | None = existing.get(day.date)
             days.append(
                 base.model_copy(
@@ -407,7 +345,7 @@ class PlanOrchestrator:
         lodging, _, _ = lodging_by_night(proposed)
         for boundary in record.problem.days:
             if boundary.date < proposed.metadata.end_date and boundary.date not in lodging:
-                place = proposed.places[boundary.end_place_id]
+                place = proposed.places[record.problem.lodging_by_night[boundary.date]]
                 proposed.bases.append(
                     Base(name=place.name, nights=[boundary.date], place_ref=place.id)
                 )
@@ -419,6 +357,8 @@ class PlanOrchestrator:
         expected_revision: str,
         problem: PlanningProblem,
         provider: ProviderChoice = "auto",
+        *,
+        retry_failed_routes: bool = False,
     ) -> PlanningOutcome:
         """Construct, independently check and commit an executable itinerary.
 
@@ -427,6 +367,7 @@ class PlanOrchestrator:
             expected_revision: Revision the caller last observed.
             problem: Daily boundaries, candidates and constraints.
             provider: Routing supplier, or "auto".
+            retry_failed_routes: Explicitly refresh negative results, retaining successful evidence.
 
         Returns:
             PlanningOutcome: Feasible commit, or why none was produced.
@@ -439,7 +380,12 @@ class PlanOrchestrator:
         current: PlanView = self.store.get(plan_id)
         finished: PlanningOutcome | None = run.outcome()
         if finished is not None and finished.revision == current.revision:
-            return finished
+            return finished.model_copy(
+                update={
+                    "render_ready": current.validation.render_ready,
+                    "readiness_issues": current.validation.readiness_issues,
+                }
+            )
         if current.revision != expected_revision:
             if run.matches_intent(current.draft):
                 recovered_check = check_execution(current.draft)
@@ -449,6 +395,8 @@ class PlanOrchestrator:
                         revision=current.revision,
                         run_id=run.run_id,
                         check=recovered_check,
+                        render_ready=current.validation.render_ready,
+                        readiness_issues=current.validation.readiness_issues,
                         omitted_candidates=current.draft.execution.omitted_candidates
                         if current.draft.execution
                         else [],
@@ -478,6 +426,9 @@ class PlanOrchestrator:
             current.draft.execution.routes if current.draft.execution else {}
         )
         known.update(run.routes())
+        negative = set() if retry_failed_routes else run.failed_queries()
+        if retry_failed_routes:
+            run.save_failed_queries(set())
         oracle: RouteOracle = RouteOracle(
             current.draft.places,
             settings,
@@ -487,6 +438,8 @@ class PlanOrchestrator:
             fetcher=self.route_fetcher,
             routes=known,
             on_evidence=lambda: run.save_routes(oracle.routes),
+            failed_queries=negative,
+            on_failure=lambda: run.save_failed_queries(oracle.failed_queries),
         )
         search: TrajectorySearch = TrajectorySearch(
             problem, oracle, max_nodes=self.max_search_nodes
@@ -503,7 +456,13 @@ class PlanOrchestrator:
         )
         if record is None:
             outcome: PlanningOutcome = PlanningOutcome(
-                status="evidence_incomplete" if gaps else "not_found",
+                status=(
+                    "search_exhausted"
+                    if "search_node_limit" in gaps
+                    else "evidence_incomplete"
+                    if gaps
+                    else "not_found"
+                ),
                 revision=current.revision,
                 run_id=run.run_id,
                 issues=gaps or ["no feasible trajectory over the supplied candidates"],
@@ -550,6 +509,8 @@ class PlanOrchestrator:
             provider_calls=oracle.calls,
             cache_hits=oracle.cache_hits,
             check=check_execution(published.draft),
+            render_ready=published.validation.render_ready,
+            readiness_issues=published.validation.readiness_issues,
             omitted_candidates=record.omitted_candidates,
         )
         run.save_outcome(outcome)
@@ -565,4 +526,5 @@ class PlanOrchestrator:
         Returns:
             ExecutionCheck: Findings for exactly the current revision.
         """
-        return check_execution(self.store.get(plan_id).draft)
+        current = self.store.get(plan_id)
+        return check_execution(current.draft).model_copy(update={"revision": current.revision})

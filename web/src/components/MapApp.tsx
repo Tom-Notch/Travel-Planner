@@ -180,7 +180,7 @@ export function MapApp() {
           <div className="flex items-center gap-2 justify-self-end">
             <LiveStatusBadge />
             <span
-              className={`text-xs ${bundle.execution_check?.status === "feasible" ? "text-emerald-600 dark:text-emerald-400" : bundle.execution_check?.status === "invalid" ? "text-red-600 dark:text-red-400" : "text-zinc-500"}`}
+              className={`absolute right-2 top-14 max-w-64 rounded-md bg-white/90 px-2 py-1 text-xs shadow-sm md:static md:max-w-40 md:bg-transparent md:p-0 md:shadow-none dark:bg-zinc-900/90 md:dark:bg-transparent ${bundle.execution_check?.status === "feasible" ? "text-emerald-600 dark:text-emerald-400" : bundle.execution_check?.status === "invalid" ? "text-red-600 dark:text-red-400" : "text-zinc-500"}`}
               title={
                 bundle.execution_check?.issues.join("; ") ||
                 bundle.execution_check?.scope

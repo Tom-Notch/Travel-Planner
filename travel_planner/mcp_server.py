@@ -237,6 +237,7 @@ def build_server(
         expected_revision: str,
         problem: PlanningProblem,
         provider: ProviderChoice = "auto",
+        retry_failed_routes: bool = False,
     ) -> PlanningOutcome:
         """Construct a feasible trajectory from typed candidates and real supplier routes.
 
@@ -251,12 +252,19 @@ def build_server(
             expected_revision: Last observed draft revision.
             problem: Boundary states, researched candidate bank and constraints.
             provider: Map supplier or regional automatic choice.
+            retry_failed_routes: Re-query prior supplier failures; ordinary resume skips them.
 
         Returns:
             PlanningOutcome: Feasible witness or actionable unresolved outcome.
         """
         with _expected_errors(ToolError):
-            return orchestrator.orchestrate(plan_id, expected_revision, problem, provider)
+            return orchestrator.orchestrate(
+                plan_id,
+                expected_revision,
+                problem,
+                provider,
+                retry_failed_routes=retry_failed_routes,
+            )
 
     @server.tool(annotations=network_read)
     def plan_score_candidates(

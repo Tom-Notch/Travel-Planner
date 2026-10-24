@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -16,11 +17,19 @@ import respx
 from mcp import Client
 from pydantic import ValidationError
 
+from travel_planner.agent_harness import ScriptedModel, ServerPolicy, run_agent
 from travel_planner.config import Settings
 from travel_planner.execution import check_execution
 from travel_planner.mcp_server import build_server
-from travel_planner.mcp_workflow import DraftTrip, WorkflowError
-from travel_planner.models import Place, TripMetadata
+from travel_planner.mcp_workflow import DraftDay, DraftItem, DraftTrip, WorkflowError
+from travel_planner.models import (
+    BookingStatus,
+    Place,
+    Reservation,
+    ReservationType,
+    TimeWindow,
+    TripMetadata,
+)
 from travel_planner.orchestration import PlanningRun, PlanOrchestrator
 from travel_planner.pipeline import PlanPipeline
 from travel_planner.planning_models import (
@@ -177,6 +186,7 @@ def test_disordered_weak_host_input_produces_feasible_plan(
     pipeline, orchestrator, revision = app
     outcome = orchestrator.orchestrate("trip", revision, problem())
     assert outcome.status == "feasible", outcome.issues
+    assert outcome.render_ready
     assert outcome.check is not None
     assert outcome.check.status == "feasible"
     assert outcome.provider_calls == 4
@@ -291,6 +301,76 @@ async def test_real_mcp_sdk_constructs_and_checks_trajectory(
         assert checked.structured_content["status"] == "feasible"
 
 
+@pytest.mark.anyio
+async def test_scripted_host_completes_unscheduled_problem_over_real_stdio(
+    app: tuple[PlanPipeline, PlanOrchestrator, str],
+    tmp_path: Path,
+) -> None:
+    """A reasoning-free host produces a valid itinerary from cached fixture evidence."""
+    pipeline, orchestrator, revision = app
+    seeded = orchestrator.orchestrate("trip", revision, problem())
+    current = pipeline.store.get("trip")
+    unscheduled = current.draft.model_copy(deep=True)
+    unscheduled.days = []
+    assert unscheduled.execution is not None
+    unscheduled.execution.schedule = []
+    unscheduled.execution.omitted_candidates = [candidate.id for candidate in problem().candidates]
+    starting = pipeline.store.replace("trip", seeded.revision, unscheduled, trusted_routes=True)
+    guard = tmp_path / "offline-network-guard"
+    guard.mkdir()
+    (guard / "sitecustomize.py").write_text(
+        "import socket\n"
+        "def deny(*args, **kwargs):\n"
+        "    raise RuntimeError('offline fixture: network forbidden')\n"
+        "socket.socket.connect=deny\n"
+        "socket.create_connection=deny\n"
+    )
+    script = ScriptedModel(
+        [
+            {
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": "schedule",
+                        "name": "plan_orchestrate",
+                        "input": {
+                            "plan_id": "trip",
+                            "expected_revision": starting.revision,
+                            "problem": problem().model_dump(mode="json"),
+                        },
+                    }
+                ]
+            },
+            {
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": "check",
+                        "name": "plan_check_execution",
+                        "input": {"plan_id": "trip"},
+                    }
+                ]
+            },
+            {"content": [{"type": "text", "text": "Synthetic offline orchestration complete."}]},
+        ]
+    )
+    result = await run_agent(
+        "Construct the candidate problem; synthetic evidence only",
+        script,
+        pipeline.store.workspace,
+        policy=ServerPolicy(allow_network=True),
+        server_environment={
+            "PATH": os.environ.get("PATH", ""),
+            "PYTHONPATH": str(guard),
+            "GOOGLE_MAPS_API_KEY": "fixture-only",
+        },
+    )
+    assert result.status == "final", result.answer
+    assert result.evidence["trip"]["execution_check"]["status"] == "feasible"
+    assert result.evidence["trip"]["execution_revision"] == pipeline.store.get("trip").revision
+    assert pipeline.store.get("trip").validation.render_ready
+
+
 @pytest.mark.parametrize(
     "mutation", ["clock", "place", "duration", "remove", "contract", "reorder"]
 )
@@ -376,6 +456,34 @@ def test_unknown_prices_remain_unknown_without_a_budget(
     assert all(item.cost_total is None for item in visits)
 
 
+def test_execution_feasibility_does_not_hide_missing_booking_comparisons(
+    app: tuple[PlanPipeline, PlanOrchestrator, str],
+) -> None:
+    """Report physical feasibility separately from publication/research completeness."""
+    pipeline, orchestrator, revision = app
+    current = pipeline.store.get("trip")
+    draft = current.draft.model_copy(deep=True)
+    draft.preferences["min_options_per_booking"] = 2
+    draft.days = [DraftDay(date=DAY, primary_timezone="America/New_York")]
+    draft.reservations = [
+        Reservation(
+            id="lodging",
+            type=ReservationType.LODGING,
+            title="Synthetic booking fixture",
+            cost_total=0,
+            place_id="hotel",
+            related_day_dates=[DAY],
+        )
+    ]
+    changed = pipeline.store.replace("trip", revision, draft)
+    outcome = orchestrator.orchestrate("trip", changed.revision, problem())
+    assert outcome.status == "feasible"
+    assert not outcome.render_ready
+    assert outcome.readiness_issues
+    with pytest.raises(WorkflowError, match="not_render_ready"):
+        pipeline.plan_build("trip", outcome.revision)
+
+
 def test_vehicle_cannot_appear_after_a_walking_leg(
     app: tuple[PlanPipeline, PlanOrchestrator, str],
 ) -> None:
@@ -420,6 +528,7 @@ def test_multi_day_boundaries_create_consistent_lodging(
     updated = pipeline.store.replace("trip", revision, draft)
     value = problem()
     value.budget_cents = 10000
+    value.lodging_by_night = {DAY: "hotel"}
     second = value.days[0].model_copy(deep=True)
     second.date += timedelta(days=1)
     second.start += timedelta(days=1)
@@ -441,6 +550,204 @@ def test_multi_day_boundaries_create_consistent_lodging(
     assert written.validation.render_ready
     assert written.draft.bases[0].place_ref == "hotel"
     assert len(written.draft.days) == 2
+    moved = written.draft.model_copy(deep=True)
+    moved.bases[0].place_ref = "far"
+    edited = pipeline.store.replace("trip", written.revision, moved)
+    assert edited.validation.execution_status == "invalid"
+    assert not edited.validation.render_ready
+
+
+def test_replanning_preserves_booked_identity_metadata_and_locks(
+    app: tuple[PlanPipeline, PlanOrchestrator, str],
+) -> None:
+    """Confirmed bookings survive repeated commits and cannot become optional."""
+    pipeline, orchestrator, revision = app
+    draft = pipeline.store.get("trip").draft.model_copy(deep=True)
+    draft.days = [
+        DraftDay(
+            date=DAY,
+            primary_timezone="America/New_York",
+            items=[
+                DraftItem(
+                    id="museum-booking",
+                    title="Booked museum",
+                    place_id="museum",
+                    booking_status=BookingStatus.CONFIRMED,
+                    confirmation_code="FIXTURE-123",
+                    booking_url="https://example.test/booking",
+                    notes="Keep reservation details",
+                    cost_total=15,
+                    time_window=TimeWindow(
+                        start=at(9, 10).time().replace(tzinfo=None), duration_minutes=60
+                    ),
+                )
+            ],
+        )
+    ]
+    changed = pipeline.store.replace("trip", revision, draft)
+    value = problem()
+    value.candidates[1].source_item_id = "museum-booking"
+    value.candidates[1].windows = [VisitWindow(start=at(9, 10), end=at(10, 10))]
+    for _ in range(2):
+        outcome = orchestrator.orchestrate("trip", changed.revision, value)
+        assert outcome.status == "feasible", outcome.issues
+        changed = pipeline.store.get("trip")
+        item = next(item for item in changed.draft.days[0].items if item.id == "museum-booking")
+        assert item.booking_status == BookingStatus.CONFIRMED
+        assert item.confirmation_code == "FIXTURE-123"
+        assert item.booking_url == "https://example.test/booking"
+        assert item.notes == "Keep reservation details"
+    value.candidates[1].required = False
+    with pytest.raises(WorkflowError, match="preserve required status"):
+        orchestrator.orchestrate("trip", changed.revision, value)
+
+
+@pytest.mark.parametrize("mutation", ["restaurant", "flight", "booking", "timezone", "dates"])
+def test_edit_recheck_reconciles_live_trip_constraints(
+    app: tuple[PlanPipeline, PlanOrchestrator, str],
+    mutation: str,
+) -> None:
+    """Later edits cannot retain certification by leaving the witness untouched."""
+    pipeline, orchestrator, revision = app
+    result = orchestrator.orchestrate("trip", revision, problem())
+    draft = pipeline.store.get("trip").draft.model_copy(deep=True)
+    if mutation in {"restaurant", "flight"}:
+        draft.reservations.append(
+            Reservation(
+                id="new-booking",
+                type=ReservationType(mutation),
+                title="Synthetic reservation",
+                cost_total=400,
+                place_id="lunch",
+                related_day_dates=[DAY],
+            )
+        )
+    elif mutation == "booking":
+        next(
+            item for item in draft.days[0].items if item.id == "visit-museum"
+        ).booking_status = BookingStatus.CONFIRMED
+    elif mutation == "timezone":
+        draft.days[0].primary_timezone = "Asia/Tokyo"
+    else:
+        draft.metadata.end_date += timedelta(days=3)
+    edited = pipeline.store.replace("trip", result.revision, draft)
+    checked = orchestrator.check("trip")
+    assert checked.status == "invalid", checked
+    assert checked.revision == edited.revision
+    assert not edited.validation.render_ready
+    with pytest.raises(WorkflowError, match="not_render_ready"):
+        pipeline.plan_build("trip", edited.revision)
+
+
+def test_reservation_cost_must_match_whole_party_candidate(
+    app: tuple[PlanPipeline, PlanOrchestrator, str],
+) -> None:
+    """A required restaurant cannot hide its recorded price behind a cheaper candidate."""
+    pipeline, orchestrator, revision = app
+    draft = pipeline.store.get("trip").draft.model_copy(deep=True)
+    draft.days = [DraftDay(date=DAY, primary_timezone="America/New_York")]
+    draft.reservations.append(
+        Reservation(
+            id="meal-booking",
+            type=ReservationType.RESTAURANT,
+            title="Booked lunch",
+            cost_total=400,
+            place_id="lunch",
+            related_day_dates=[DAY],
+        )
+    )
+    edited = pipeline.store.replace("trip", revision, draft)
+    value = problem()
+    value.candidates[2].required = True
+    value.candidates[2].reservation_id = "meal-booking"
+    with pytest.raises(WorkflowError, match="candidate price differs"):
+        orchestrator.orchestrate("trip", edited.revision, value)
+
+
+@pytest.mark.parametrize("mutation", ["currency", "categories", "ceiling", "buffer"])
+def test_budget_contract_does_not_ignore_changed_units_or_limits(
+    app: tuple[PlanPipeline, PlanOrchestrator, str],
+    mutation: str,
+) -> None:
+    """Unsupported currencies/categories and tighter spendable budgets fail explicitly."""
+    pipeline, orchestrator, revision = app
+    draft = pipeline.store.get("trip").draft.model_copy(deep=True)
+    if mutation == "currency":
+        draft.metadata.currency = "CNY"
+    elif mutation == "categories":
+        draft.budget.by_category_caps = {"food": 5}
+    else:
+        draft.budget.total_ceiling_usd = 50
+        draft.budget.buffer_pct = 0.1 if mutation == "buffer" else 0
+    edited = pipeline.store.replace("trip", revision, draft)
+    value = problem()
+    if mutation == "ceiling":
+        value.budget_cents = None
+    with pytest.raises(WorkflowError, match="currency|category|ceiling"):
+        orchestrator.orchestrate("trip", edited.revision, value)
+
+
+def test_bounded_resume_checkpoints_negative_routes_and_makes_progress(
+    app: tuple[PlanPipeline, PlanOrchestrator, str],
+) -> None:
+    """Failed bus queries are not repeatedly charged before reaching usable walking routes."""
+    pipeline, _, revision = app
+    pipeline.max_provider_calls = 3
+    calls: list[str] = []
+
+    def some_modes_fail(query: RouteQuery, settings: Settings) -> RouteEvidence | None:
+        """Expose unavailable bus routes and usable walking routes."""
+        calls.append(query.cache_key())
+        return None if query.mode == "bus" else route(query, settings)
+
+    orchestrator = PlanOrchestrator(pipeline, route_fetcher=some_modes_fail)
+    value = problem()
+    value.days[0].modes = ["bus", "walking"]
+    value.days[0].transport_cost_cents = {"bus": 0}
+    for _ in range(8):
+        result = orchestrator.orchestrate("trip", revision, value)
+        if result.status == "feasible":
+            break
+        assert result.status == "evidence_incomplete"
+        assert pipeline.store.get("trip").revision == revision
+    assert result.status == "feasible", result.issues
+    assert len(calls) == len(set(calls))
+    assert result.render_ready
+
+
+def test_negative_routes_refresh_only_when_explicitly_requested(
+    app: tuple[PlanPipeline, PlanOrchestrator, str],
+) -> None:
+    """Transient supplier failures can be refreshed without discarding successful evidence."""
+    pipeline, _, revision = app
+    available = False
+
+    def transient(query: RouteQuery, settings: Settings) -> RouteEvidence | None:
+        """Simulate a supplier becoming available again."""
+        return route(query, settings) if available else None
+
+    orchestrator = PlanOrchestrator(pipeline, route_fetcher=transient)
+    assert orchestrator.orchestrate("trip", revision, problem()).status == "evidence_incomplete"
+    available = True
+    cached = orchestrator.orchestrate("trip", revision, problem())
+    assert cached.status == "evidence_incomplete"
+    assert cached.provider_calls == 0
+    refreshed = orchestrator.orchestrate("trip", revision, problem(), retry_failed_routes=True)
+    assert refreshed.status == "feasible", refreshed.issues
+
+
+def test_search_budget_exhaustion_is_not_claimed_resumable(
+    app: tuple[PlanPipeline, PlanOrchestrator, str],
+) -> None:
+    """A non-checkpointed search frontier has a distinct actionable outcome."""
+    pipeline, _, revision = app
+    result = PlanOrchestrator(pipeline, route_fetcher=route, max_search_nodes=1).orchestrate(
+        "trip",
+        revision,
+        problem(),
+    )
+    assert result.status == "search_exhausted"
+    assert "search_node_limit" in result.issues
 
 
 def test_required_infeasible_visit_does_not_mutate_draft(

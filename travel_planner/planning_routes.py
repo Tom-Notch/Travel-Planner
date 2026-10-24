@@ -103,7 +103,16 @@ def fetch_map_route(query: RouteQuery, settings: Settings) -> RouteEvidence | No
             expected: set[str] = {
                 "bus": {"BUS", "INTERCITY_BUS", "TROLLEYBUS"},
                 "subway": {"SUBWAY", "METRO_RAIL"},
-                "train": {"RAIL", "HEAVY_RAIL", "COMMUTER_TRAIN", "HIGH_SPEED_TRAIN", "TRAIN"},
+                "train": {
+                    "RAIL",
+                    "HEAVY_RAIL",
+                    "COMMUTER_TRAIN",
+                    "HIGH_SPEED_TRAIN",
+                    "TRAIN",
+                    "LONG_DISTANCE_TRAIN",
+                    "TRAM",
+                    "MONORAIL",
+                },
             }[query.mode]
             vehicles: set[str] = {
                 str(step.get("transit_details", {}).get("line", {}).get("vehicle", {}).get("type"))
@@ -164,6 +173,8 @@ class RouteOracle:
         fetcher: RouteFetcher = fetch_map_route,
         routes: dict[str, RouteEvidence] | None = None,
         on_evidence: Callable[[], None] | None = None,
+        failed_queries: set[str] | None = None,
+        on_failure: Callable[[], None] | None = None,
     ) -> None:
         """Bind provider policy and private evidence to one planning run.
 
@@ -176,6 +187,8 @@ class RouteOracle:
             fetcher: Actual provider adapter or explicitly injected test double.
             routes: Previously checkpointed evidence for this same run.
             on_evidence: Save completed provider work immediately when available.
+            failed_queries: Negative results from earlier bounded requests of this run.
+            on_failure: Checkpoint supplier failures as well as successes.
         """
         self.places = places
         self.settings = settings
@@ -185,10 +198,11 @@ class RouteOracle:
         self.fetcher = fetcher
         self.routes = dict(routes or {})
         self.on_evidence = on_evidence
+        self.on_failure = on_failure
         self.calls = 0
         self.cache_hits = 0
         self.failures: set[str] = set()
-        self.failed_queries: set[str] = set()
+        self.failed_queries: set[str] = set(failed_queries or ())
 
     def get(
         self, origin: str, destination: str, mode: TravelMode, departure: datetime
@@ -236,6 +250,8 @@ class RouteOracle:
                 self.cache_hits += 1
                 return cached
         if key in self.failed_queries:
+            self.cache_hits += 1
+            self.failures.add("route_unavailable_cached")
             return None
         if not self.allow_network:
             self.failures.add("network_disabled")
@@ -251,6 +267,8 @@ class RouteOracle:
         if evidence is None or not self._matches(query, evidence):
             self.failures.add("route_unavailable")
             self.failed_queries.add(key)
+            if self.on_failure is not None:
+                self.on_failure()
             return None
         self.routes[key] = evidence
         if self.on_evidence is not None:

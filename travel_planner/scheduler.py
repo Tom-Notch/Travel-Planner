@@ -244,7 +244,7 @@ class TrajectorySearch:
                         extension.append(self._wait(candidate.place_id, arrived.instant, start))
                     extension.append(
                         ScheduledAction(
-                            id=f"visit-{candidate.id}",
+                            id=candidate.source_item_id or f"visit-{candidate.id}",
                             kind="visit",
                             from_place_id=candidate.place_id,
                             to_place_id=candidate.place_id,

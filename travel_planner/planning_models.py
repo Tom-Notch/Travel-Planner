@@ -122,6 +122,8 @@ class PlanningProblem(PlanningModel):
     precedence: list[Precedence] = Field(default_factory=list)
     budget_cents: int | None = Field(default=None, ge=0)
     fixed_cost_cents: int = Field(default=0, ge=0)
+    lodging_by_night: dict[date, str] = Field(default_factory=dict)
+    currency: Literal["USD"] = "USD"
 
     @model_validator(mode="after")
     def unique_and_connected(self) -> PlanningProblem:
@@ -133,6 +135,14 @@ class PlanningProblem(PlanningModel):
         ids: set[str] = {candidate.id for candidate in self.candidates}
         if len(ids) != len(self.candidates):
             raise ValueError("candidate IDs must be unique")
+        sources = [
+            candidate.source_item_id for candidate in self.candidates if candidate.source_item_id
+        ]
+        reservations = [
+            candidate.reservation_id for candidate in self.candidates if candidate.reservation_id
+        ]
+        if len(set(sources)) != len(sources) or len(set(reservations)) != len(reservations):
+            raise ValueError("source item and reservation references must be unique")
         if len({day.date for day in self.days}) != len(self.days):
             raise ValueError("day dates must be unique")
         if self.days != sorted(self.days, key=lambda day: day.start.timestamp()):
@@ -205,6 +215,7 @@ class ExecutionCheck(PlanningModel):
     """Independent constraint-checking result, distinct from map render readiness."""
 
     status: Literal["not_configured", "feasible", "invalid"]
+    revision: str | None = None
     issues: list[str] = Field(default_factory=list)
     visited_candidates: list[str] = Field(default_factory=list)
     total_cost_cents: int | None = None
@@ -215,13 +226,17 @@ class ExecutionCheck(PlanningModel):
 class PlanningOutcome(PlanningModel):
     """Stable orchestration outcomes without conflating missing evidence and no solution."""
 
-    status: Literal["feasible", "not_found", "evidence_incomplete", "revision_conflict"]
+    status: Literal[
+        "feasible", "not_found", "evidence_incomplete", "search_exhausted", "revision_conflict"
+    ]
     revision: str
     run_id: str
     issues: list[str] = Field(default_factory=list)
     provider_calls: int = 0
     cache_hits: int = 0
     check: ExecutionCheck | None = None
+    render_ready: bool = False
+    readiness_issues: list[str] = Field(default_factory=list)
     omitted_candidates: list[str] = Field(default_factory=list)
 
 

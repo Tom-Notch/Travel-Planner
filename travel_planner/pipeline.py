@@ -87,7 +87,10 @@ PIPELINE_WORKFLOW: str = """Travel planning workflow
    plan_orchestrate with typed daily boundaries (actual start/end places, aware
    start/deadline, modes, meal windows) and candidate visits. The server sequences
    them on real supplier routes, re-checks and commits once. evidence_incomplete
-   means missing routes/costs/budget: retry the same request to resume. Later edits
+   means missing routes/costs/budget. Same-request retries reuse successful and
+   failed route queries; retry_failed_routes=true explicitly refreshes failures.
+   search_exhausted needs a smaller bank or a larger server search budget, not an
+   unchanged retry. Later edits
    are re-checked by plan_check_execution and plan_validate against the same contract.
 7. Validate again. plan_build requires a current revision and render_ready draft;
    it builds offline in an isolated revision artifact without changing source

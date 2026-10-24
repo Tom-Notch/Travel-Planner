@@ -43,15 +43,24 @@ try {
           await page.locator("body").innerText({ timeout: 5000 })
         ).slice(0, 16000);
         const blocker =
-          /captcha|verify you are human|unusual traffic|access denied|are you a robot|安全验证|访问验证|滑块验证|人机验证/i.exec(
+          /captcha|verify you are human|unusual traffic|access denied|are you a (person or a )?robot|what is a bot|安全验证|访问验证|滑块验证|人机验证/i.exec(
             body,
           )?.[0] ?? null;
+        const title = await page.title();
+        const accessState = blocker
+          ? "bot_blocked"
+          : /登录|login|sign in/i.test(title)
+            ? "login_required"
+            : provider === "airbnb" && /Search results/.test(body)
+              ? "public_listings_loaded"
+              : "page_loaded_not_quote_verified";
         return {
           provider,
           requestedUrl: url,
           finalUrl: page.url(),
           status: response?.status(),
-          title: await page.title(),
+          title,
+          accessState,
           blocker,
           text: body.slice(0, 6000),
           liveQuoteVerified: false,

@@ -14,6 +14,7 @@ from travel_planner.models import (
     TransitMode,
     Trip,
 )
+from travel_planner.planning_contract import contract_issues
 from travel_planner.planning_models import (
     DayBoundary,
     ExecutionCheck,
@@ -22,6 +23,7 @@ from travel_planner.planning_models import (
     ScheduledAction,
     VisitCandidate,
 )
+from travel_planner.planning_routes import RouteOracle, RouteQuery
 
 
 def render_schedule(record: ExecutionRecord) -> list[Day]:
@@ -115,7 +117,7 @@ def check_execution(trip: Trip) -> ExecutionCheck:
     record: ExecutionRecord | None = trip.execution
     if record is None:
         return ExecutionCheck(status="not_configured")
-    issues: list[str] = []
+    issues: list[str] = contract_issues(trip, record.problem, execution_phase=True)
     candidates = {candidate.id: candidate for candidate in record.problem.candidates}
     boundaries = {day.date: day for day in record.problem.days}
     if set(boundaries) != {day.date for day in trip.days}:
@@ -162,6 +164,8 @@ def check_execution(trip: Trip) -> ExecutionCheck:
             action.id for action in scheduled.actions
         ]:
             issues.append(f"day {scheduled.date}: itinerary/witness item order differs")
+        if len({action.id for action in scheduled.actions}) != len(scheduled.actions):
+            issues.append(f"day {scheduled.date}: duplicate witness item identifiers")
         for action in scheduled.actions:
             label: str = f"action {action.id}"
             begin: float = action.start.timestamp()
@@ -334,7 +338,8 @@ def _check_travel(
     start = trip.places.get(action.from_place_id)
     end = trip.places.get(action.to_place_id)
     if (
-        route.from_place_id != action.from_place_id
+        action.route_id != route.id
+        or route.from_place_id != action.from_place_id
         or route.to_place_id != action.to_place_id
         or route.mode != action.mode
     ):
@@ -346,6 +351,19 @@ def _check_travel(
         or (end.lat, end.lng) != route.destination
     ):
         issues.append(f"{label}: supplier coordinates are stale")
+    elif not RouteOracle._matches(
+        RouteQuery(
+            supplier=route.supplier,
+            from_place_id=action.from_place_id,
+            to_place_id=action.to_place_id,
+            origin=route.origin,
+            destination=route.destination,
+            mode=route.mode,
+            departure=action.start,
+        ),
+        route,
+    ):
+        issues.append(f"{label}: invalid supplier evidence identity or geometry")
     if route.time_model != "static" or action.mode != "walking":
         if route.requested_departure.timestamp() != action.start.timestamp():
             issues.append(f"{label}: supplier departure is stale")

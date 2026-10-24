@@ -54,6 +54,11 @@ Activate the `.claude/skills/travel-planner` skill. It walks them through:
 
 ## Python environment
 
+Frontend CI uses Node 22. On newer Node versions with native WebStorage, run
+Vitest with `NODE_OPTIONS=--no-webstorage npx vitest run` so jsdom owns the browser
+storage implementation. Do not change application behavior to mask that runtime
+test-environment mismatch.
+
 `conda + uv`, NOT venv. If env doesn't exist:
 
 ```bash
