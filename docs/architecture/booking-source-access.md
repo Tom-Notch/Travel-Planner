@@ -10,7 +10,89 @@ Access to a homepage, a search link or an actor's metadata does not establish
 access to live, comparable inventory. Record these separately from actual quote
 acquisition. Never label an indicative price or sandbox fixture a live quote.
 
-## Observed headless probes
+## Implemented named-source research (October 24 follow-up)
+
+`booking_search` is now an MCP tool using maintained Apify actors through the
+existing `httpx` dependency; no custom browser scraper or new SDK is required.
+It does not book, pay, upgrade an account, use the user's browser, or activate a
+trip. Server-owned `--allow-network` is still required. Before a new actor run,
+the adapter verifies a non-paying FREE account and existing free allowance.
+It will not start on a paid account under this authorization. A run has a $0.25
+event-charge ceiling, and only the platform's existing free allowance is used.
+The ceiling does not include every possible platform-compute/storage charge;
+the verified free-account limit, not an assertion of zero resource use, prevents
+out-of-pocket spend. New paid-plan use requires a separate owner decision.
+
+Actual synthetic dated searches (not a user's booking) ran for November 13–15,
+2026, one adult, PIT → LAX flights, Los Angeles hotels, and LAX car rental:
+
+| Source       | Tested actor                               | Actual result through the MCP tool                                                                               |
+| ------------ | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| Skyscanner   | `memo23/skyscanner-scraper`                | 3 itineraries returned, listed amounts USD 203 / 219.21 / 254.90; requested route/date matched                   |
+| KAYAK hotels | `stealth_mode/kayak-hotels-search-scraper` | 2 properties, 15 unlocked supplier-rate rows after excluding member/private/locked rates and a display/ad record |
+| KAYAK cars   | `khadinakbar/kayak-car-rental-scraper`     | 3 rental candidates (Class Special Car, Nissan Sentra, Nissan Versa); exact timed URL preserved                  |
+
+These are source-listed research candidates, **not checkout-verified comparable
+quotes**. Flight output does not expose a seller/deep link, independently echo
+the requested currency, or establish a multi-adult whole-party price basis;
+multi-adult `price_total` therefore remains unknown. Hotel room/bed configurations,
+checkout fees and cancellation deadlines need verification. Rental insurance,
+mandatory charges, deposit and driver eligibility need verification. None of
+these live rows was relabeled fully comparable. Fees/terms missing in the source
+stay missing; they never become zero or false.
+
+The initial car actor test accepted `pickupTime`/`returnTime` but generated a URL
+without time fields. The adapter instead supplies a fully dated/timed `startUrls`
+URL. A second actual run retained noon pickup/return in that URL. In this mode the
+actor omits separate pickup/return date fields; context is checked against the
+URL, not those absent fields. Untimed/mismatched results retain their listed
+amount but do not receive a matching-request `price_total`.
+
+The older `jupri/skyscanner-flight` actor rejected run creation with
+`full-permission-actor-not-approved`; no broad account permission was granted.
+The replacement actor runs with limited permissions. Search-store listings are
+discovery only: one advertised alternative returned 404, and the KAYAK hotel's
+FREE-tier per-result price differed from the promotional lower tier price.
+
+### Use and integration
+
+Call `booking_search` with a typed `BookingQuery`. Flights default to Skyscanner;
+hotel/car queries default to KAYAK. An unsupported platform/kind pairing fails
+explicitly, never substitutes Google. Hotels/cars require explicit source location
+slugs such as `Los-Angeles,CA-c16078` or `LAX-a3072`. Rentals additionally require
+pickup/return times and driver age; there is no silently assumed age.
+
+A query starts at most one actor run across concurrent retries. A `pending`
+response means call the same query again to resume. Terminal results are cached
+for four hours with their original observation time, actor/build/run provenance.
+`refresh=true` requests new terminal research but does not duplicate a pending
+run. A start request with a lost acknowledgement is recorded as uncertain and
+will not automatically create another metered run. Failed or empty extraction
+means unavailable evidence, not proof that the source has no inventory.
+
+The returned `metadata.options` and `metadata.option_columns` fit the existing
+bookings comparison table and PDF exporter. Merge these into the **matching**
+reservation with `plan_replace_draft` and its current revision, preserving other
+fields, prior research and the chosen option. The table distinguishes platform,
+seller, source-listed amount, row currency and missing verification. New rows
+carry `comparable=false` until actual terms are verified and therefore do not
+satisfy `min_options_per_booking` merely by carrying a number. Legacy manually
+authored option rows retain their prior counting behavior.
+
+The legacy `flights search`/`FlightSearchClient` also now defaults to Skyscanner;
+`--platform google_flights` is an explicit alternative. The retired `skyscanner50`
+requests are removed. Source and carrier exclusions are part of the cache key.
+For incomplete/multi-adult pricing, prefer the structured MCP research result
+instead of the legacy numeric-total-only interface. Google Flights' historical
+multi-person price semantics still need an independent audit; this follow-up does
+not claim it as a verified whole-party comparison source.
+
+Airbnb, Ctrip, eHi and Shenzhou **remain outside this implemented adapter**. The
+earlier access probes below describe their actual boundaries. Login-dependent
+sources require a separately arranged authorized session, not silent access to
+the user's browser. This change does not claim all booking platforms are solved.
+
+## Original direct-headless probes (before the actor integration)
 
 Read-only Playwright Chromium, fresh isolated contexts, no user cookies, no visible
 window and no CAPTCHA bypass. Synthetic searches used November 13–15, 2026 with one
@@ -58,7 +140,7 @@ page text is evidence of access state, not normalized offer data.
   maintained actor only after inspecting its input schema, limitations, recent
   run evidence and cost, then validating actual results against the source.
 
-## Implementation order
+## Original implementation assessment (before the follow-up above)
 
 1. Preserve named-source selection in a provider request; do not silently use a
    Google Flights backend when the user requested Skyscanner. Existing flights

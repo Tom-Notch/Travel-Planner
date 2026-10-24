@@ -1,4 +1,4 @@
-"""Programmatic flight search — SerpAPI (Google Flights) primary, RapidAPI/Skyscanner fallback.
+"""Programmatic flight research — Skyscanner by default, explicit Google alternative.
 
 Any agent or script can call this without browser automation:
 
@@ -31,11 +31,13 @@ import hashlib
 import json
 import time as time_mod
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
+from travel_planner.booking_search import BookingQuery, BookingSearchClient
 from travel_planner.config import CACHE_DIR, Settings
 
 FLIGHTS_CACHE_DIR = CACHE_DIR / "flights"
@@ -46,12 +48,6 @@ _CABIN_CODES: dict[str, str] = {
     "premium_economy": "2",
     "business": "3",
     "first": "4",
-}
-_RAPIDAPI_CABIN: dict[str, str] = {
-    "economy": "economy",
-    "premium_economy": "premiumeconomy",
-    "business": "business",
-    "first": "first",
 }
 
 
@@ -72,6 +68,7 @@ class SearchParams:
     return_date: str | None = None  # ISO date for round-trip; None = one-way
     exclude_carriers: frozenset[str] = field(default_factory=frozenset)
     # Carrier names/fragments (case-insensitive substrings) to drop from results.
+    platform: Literal["skyscanner", "google_flights"] = "skyscanner"
 
 
 @dataclass(frozen=True)
@@ -98,7 +95,7 @@ class FlightOffer:
     price_usd: float  # total price for all passengers
     cabin: str
     passengers: int
-    source: str  # "serpapi" | "rapidapi"
+    source: str  # "skyscanner" | "serpapi"
     booking_token: str = ""  # opaque token from the search provider
 
     @property
@@ -142,10 +139,9 @@ class FlightOffer:
 class FlightSearchClient:
     """Search flights programmatically.
 
-    SerpAPI (Google Flights) is used as the primary backend.
-    RapidAPI / Skyscanner is used as a fallback if SerpAPI is unavailable or
-    returns no results.  Both keys come from travel_planner.config.Settings
-    (loaded from .env automatically).
+    Skyscanner is the default named source. Google Flights requires an explicit
+    platform choice; failures never silently substitute another source. Prefer
+    booking_search over MCP for richer candidate terms, provenance and pending state.
     """
 
     def __init__(self, settings: Settings | None = None) -> None:
@@ -169,24 +165,14 @@ class FlightSearchClient:
         if cached is not None:
             return cached
 
-        if not self._settings.SERPAPI_API_KEY and not self._settings.RAPIDAPI_KEY:
-            raise RuntimeError(
-                "No flight search API key configured. Set SERPAPI_API_KEY or RAPIDAPI_KEY in .env."
-            )
-
-        offers: list[FlightOffer] = []
-
-        if self._settings.SERPAPI_API_KEY:
-            try:
-                offers = self._search_serpapi(params)
-            except Exception as exc:
-                if not self._settings.RAPIDAPI_KEY:
-                    raise
-                # fall through to RapidAPI
-                _ = exc
-
-        if not offers and self._settings.RAPIDAPI_KEY:
-            offers = self._search_rapidapi(params)
+        if params.platform == "skyscanner":
+            offers = self._search_skyscanner(params, refresh=bust_cache)
+        elif params.platform == "google_flights":
+            if not self._settings.SERPAPI_API_KEY:
+                raise RuntimeError("SERPAPI_API_KEY required for explicit Google Flights search")
+            offers = self._search_serpapi(params)
+        else:
+            raise ValueError("Unsupported flight platform; no automatic substitution")
 
         offers = _apply_exclusions(offers, params.exclude_carriers)
         offers.sort(key=lambda o: o.price_usd)
@@ -266,64 +252,62 @@ class FlightSearchClient:
             return None
 
     # ------------------------------------------------------------------
-    # RapidAPI / Skyscanner backend
+    # Maintained Apify / Skyscanner backend
     # ------------------------------------------------------------------
 
-    def _search_rapidapi(self, params: SearchParams) -> list[FlightOffer]:
-        headers = {
-            "x-rapidapi-key": self._settings.RAPIDAPI_KEY,
-            "x-rapidapi-host": "skyscanner50.p.rapidapi.com",
-        }
+    def _search_skyscanner(
+        self, params: SearchParams, *, refresh: bool = False
+    ) -> list[FlightOffer]:
+        """Reuse typed source research; pending/unknown totals are never empty inventory.
 
-        origin_sky, origin_entity = self._resolve_airport(params.origin, headers)
-        dest_sky, dest_entity = self._resolve_airport(params.destination, headers)
+        Args:
+            params: Explicit route, dates, passenger count and cabin.
+            refresh: Request fresh terminal research instead of cached results.
 
-        resp = httpx.get(
-            "https://skyscanner50.p.rapidapi.com/api/v1/searchFlights",
-            params={
-                "originSkyId": origin_sky,
-                "destinationSkyId": dest_sky,
-                "originEntityId": origin_entity,
-                "destinationEntityId": dest_entity,
-                "date": params.date,
-                "adults": str(params.passengers),
-                "cabinClass": _RAPIDAPI_CABIN.get(params.cabin, "economy"),
-                "currency": "USD",
-                "market": "en-US",
-                "countryCode": "US",
-            },
-            headers=headers,
-            timeout=30,
+        Returns:
+            Supplier-listed flight candidates, not checkout-verified bookings.
+        """
+        query = BookingQuery(
+            kind="flight",
+            platform="skyscanner",
+            origin=params.origin.upper(),
+            destination=params.destination.upper(),
+            start_date=date.fromisoformat(params.date),
+            end_date=date.fromisoformat(params.return_date) if params.return_date else None,
+            adults=params.passengers,
+            cabin=params.cabin,
         )
-        resp.raise_for_status()
-        data = resp.json()
-
+        result = BookingSearchClient(self._settings, CACHE_DIR / "booking-search").search(
+            query, refresh=refresh
+        )
+        if result.status != "ready":
+            raise RuntimeError(
+                f"skyscanner_{result.status}: {result.reason or 'repeat same query to resume'}"
+            )
+        if any(row.price_total is None for row in result.quotes):
+            raise RuntimeError(
+                "skyscanner_price_basis_unverified: use structured booking_search results"
+            )
         offers: list[FlightOffer] = []
-        itineraries = data.get("data", {}).get("itineraries", []) or data.get("itineraries", [])
-        for item in itineraries:
-            offer = self._parse_rapidapi_item(item, params)
+        for row in result.quotes:
+            item = {"price": {"raw": row.price_total}, "legs": row.details["legs"]}
+            offer = self._parse_skyscanner_item(item, params)
             if offer:
                 offers.append(offer)
         return offers
 
-    @staticmethod
-    def _resolve_airport(iata: str, headers: dict[str, str]) -> tuple[str, str]:
-        r = httpx.get(
-            "https://skyscanner50.p.rapidapi.com/api/v1/searchAirport",
-            params={"query": iata, "locale": "en-US"},
-            headers=headers,
-            timeout=15,
-        )
-        r.raise_for_status()
-        results = r.json().get("data", [])
-        if not results:
-            raise ValueError(f"No entity found for IATA {iata!r}")
-        first = results[0]
-        return str(first["skyId"]), str(first["entityId"])
-
-    def _parse_rapidapi_item(
+    def _parse_skyscanner_item(
         self, item: dict[str, Any], params: SearchParams
     ) -> FlightOffer | None:
+        """Adapt already checked single-party candidate legs to the legacy API.
+
+        Args:
+            item: Normalized price and original Skyscanner legs.
+            params: Exact search request, not a checkout guarantee.
+
+        Returns:
+            Candidate itinerary, or no usable segment structure.
+        """
         try:
             price = float(item["price"]["raw"])
             legs = item.get("legs", [])
@@ -355,7 +339,7 @@ class FlightSearchClient:
                 price_usd=price,
                 cabin=params.cabin,
                 passengers=params.passengers,
-                source="rapidapi",
+                source="skyscanner",
             )
         except (KeyError, TypeError, ValueError):
             return None
@@ -373,6 +357,8 @@ class FlightSearchClient:
                 "passengers": params.passengers,
                 "cabin": params.cabin,
                 "return_date": params.return_date,
+                "platform": params.platform,
+                "exclude_carriers": sorted(params.exclude_carriers),
             },
             sort_keys=True,
         )

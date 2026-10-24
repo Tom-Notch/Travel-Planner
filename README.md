@@ -226,6 +226,15 @@ the model, search scope, persisted evidence and acceptance criteria; see
 [booking-source access](docs/architecture/booking-source-access.md) for the
 verified headless/API boundaries of flight, lodging and car-rental research.
 
+`booking_search` researches Skyscanner flights and KAYAK hotels/cars through
+maintained Apify actors using the existing free allowance (`APIFY_TOKEN` and
+server-owned network access required). The tool returns resumable source
+evidence and metadata for the existing booking comparison tables, never makes
+bookings, and never silently substitutes another platform. Source-listed prices
+retain unknown fees/terms; incomplete rows do not count as verified comparable
+alternatives. The legacy `flights search` also defaults to Skyscanner; use
+`--platform google_flights` to explicitly choose Google instead.
+
 ## Snapshots
 
 Multiple plan variants live under `plans/snapshots/`:

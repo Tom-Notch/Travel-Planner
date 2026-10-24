@@ -34,6 +34,18 @@ export function BookingsPanel({ reservations }: Props) {
   const sorted = sortReservations(reservations);
   const totals = bookingTotals(reservations);
   const toBook = sorted.filter((r) => bookingState(r) === "unbooked").length;
+  const unknownCosts = reservations.filter(
+    (r) => r.cost_total == null || !Number.isFinite(r.cost_total),
+  ).length;
+  const totalLabel =
+    unknownCosts === reservations.length
+      ? t("bookings.unknownTotal")
+      : unknownCosts > 0
+        ? t("bookings.partialTotal", {
+            amount: fmtCurrency(totals.total),
+            n: unknownCosts,
+          })
+        : t("bookings.estimated", { amount: fmtCurrency(totals.total) });
 
   return (
     <details
@@ -43,8 +55,7 @@ export function BookingsPanel({ reservations }: Props) {
       <summary className="flex cursor-pointer list-none items-baseline justify-between gap-2 px-3 py-2 text-sm font-semibold text-zinc-900 select-none dark:text-zinc-100">
         <span>{t("bookings.title")}</span>
         <span className="text-xs font-normal text-zinc-500">
-          {t("bookings.toBook", { n: toBook })} ·{" "}
-          {t("bookings.estimated", { amount: fmtCurrency(totals.total) })}
+          {t("bookings.toBook", { n: toBook })} · {totalLabel}
         </span>
       </summary>
       <ul className="divide-y divide-zinc-100 border-t border-zinc-100 dark:divide-zinc-800 dark:border-zinc-800">

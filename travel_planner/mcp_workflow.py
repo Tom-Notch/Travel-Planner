@@ -420,6 +420,8 @@ def priced_option_count(reservation: Reservation) -> int:
     for option in options:
         if not isinstance(option, dict):
             continue
+        if option.get("comparable") is False:
+            continue
         option_id: Any = option.get("id")
         price: Any = option.get("price_total")
         if option_id is None or isinstance(price, bool) or not isinstance(price, int | float):

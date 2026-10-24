@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, cast
 
 import typer
 from dotenv import load_dotenv
+from httpx import HTTPError
 from rich.console import Console
 from rich.table import Table
 
@@ -1006,8 +1007,11 @@ def flights_search(
     ),
     top: int = typer.Option(10, "--top", "-n", help="Max results to show"),
     bust_cache: bool = typer.Option(False, "--bust-cache", help="Ignore cache, fetch fresh"),
+    platform: str = typer.Option(
+        "skyscanner", "--platform", help="skyscanner (default) or explicit google_flights"
+    ),
 ) -> None:
-    """Search flights via SerpAPI (Google Flights), with optional carrier exclusion.
+    """Research Skyscanner flights, with an explicit Google Flights alternative.
 
     Examples:
 
@@ -1019,10 +1023,8 @@ def flights_search(
     from travel_planner.sources.flights import FlightSearchClient, SearchParams
 
     s = Settings()
-    if not s.SERPAPI_API_KEY and not s.RAPIDAPI_KEY:
-        console.print(
-            "[red]No flight API key found.[/] Set SERPAPI_API_KEY or RAPIDAPI_KEY in .env."
-        )
+    if platform not in {"skyscanner", "google_flights"}:
+        console.print("[red]Unsupported --platform; use skyscanner or google_flights.[/]")
         raise typer.Exit(1)
 
     params = SearchParams(
@@ -1032,11 +1034,23 @@ def flights_search(
         passengers=pax,
         cabin=cabin,
         exclude_carriers=frozenset(exclude or []),
+        platform=platform,  # type: ignore[arg-type]
     )
 
     with console.status("Searching flights…"):
         client = FlightSearchClient(settings=s)
-        offers = client.search(params, bust_cache=bust_cache)
+        try:
+            offers = client.search(params, bust_cache=bust_cache)
+        except RuntimeError as exc:
+            console.print(f"[yellow]{exc}[/]")
+            raise typer.Exit(1) from None
+        except (HTTPError, ValueError):
+            # Provider HTTP errors can contain a query-string API key. Never
+            # hand them to Typer's rich traceback (which also renders locals).
+            console.print(
+                "[red]Flight research unavailable: provider response or input invalid.[/]"
+            )
+            raise typer.Exit(1) from None
 
     if not offers:
         console.print("[yellow]No results found.[/]")
@@ -1081,6 +1095,9 @@ def flights_search(
         )
 
     console.print(table)
+    console.print(
+        "[dim]Supplier-listed candidates; fees, baggage and checkout price unverified.[/]"
+    )
     shown = min(top, len(offers))
     console.print(f"[dim]{len(offers)} results — showing top {shown}. Cached 4h.[/]")
     if exclude:

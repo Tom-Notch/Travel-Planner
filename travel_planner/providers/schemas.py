@@ -35,9 +35,10 @@ class FlightLeg(BaseModel):
 
 
 class Offer(BaseModel):
-    """A bookable offer: flight / hotel / transport."""
+    """A supplier-listed candidate; final terms/checkout may still be unverified."""
 
     provider_id: str
+    source: str = ""
     kind: str  # "flight" | "hotel" | "transport"
     price: float
     currency: str = "USD"

@@ -390,6 +390,7 @@ async def test_real_stdio_sdk_offline_planning_trajectory(tmp_path: Path) -> Non
         listed: ListToolsResult = await client.list_tools()
         tools: dict[str, Any] = {tool.name: tool for tool in listed.tools}
         assert set(tools) == {
+            "booking_search",
             "plan_orchestrate",
             "plan_check_execution",
             "plan_score_candidates",

@@ -80,6 +80,15 @@ PIPELINE_WORKFLOW: str = """Travel planning workflow
    reservation needs that many distinct priced, convenient options recorded in
    metadata.options (id, name, price_total, url, ...) plus chosen_option_id;
    validation blocks build/activation until the comparison is recorded.
+   Research with booking_search: Skyscanner flights, KAYAK hotels/cars, no silent
+   source substitution. Use explicit dates, people and pickup/return conditions.
+   Pending searches resume with the SAME query; refresh only to intentionally
+   start a new terminal search. Merge returned metadata into the matching
+   reservation without deleting existing fields/options. Supplier-listed rates
+   with comparable=false are candidates, not verified comparable alternatives;
+   retain unknown fees, terms, baggage and room/driver conditions. They do not
+   satisfy min_options_per_booking until independently verified. Airbnb/Ctrip/
+   eHi/Shenzhou are not yet integrated; report their access gaps explicitly.
 6. Explicitly call routes_refresh with the current expected_revision to request
    only missing/stale routes. Per-operation provider calls are bounded by server
    policy. Unsupported modes, absent credentials, failures and limits remain
