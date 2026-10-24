@@ -9,6 +9,7 @@ from typing import Annotated
 from fastapi import APIRouter, Query
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from starlette.background import BackgroundTask
+from yaml import YAMLError
 
 from travel_planner.config import Settings, active_snapshot_dir, detect_map_provider
 from travel_planner.exporters.locale import PdfLocale
@@ -86,7 +87,7 @@ def download_pdf(
         before = tracker.revision(ActivePlan.from_directory(snapshot))
         trip = load_trip(snapshot)
         after = tracker.revision(ActivePlan.from_directory(active_snapshot_dir()))
-    except (OSError, ValueError):
+    except (OSError, ValueError, YAMLError):
         return _export_error(locale)
     if revision is not None and revision != before.revision:
         return _export_error(locale, 409)

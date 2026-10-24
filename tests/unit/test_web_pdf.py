@@ -145,3 +145,25 @@ def test_missing_source_is_a_localized_retry_page(plan_workspace: PlanWorkspace)
         response = client.get("/api/export/pdf?locale=zh")
     assert response.status_code == 503
     assert "暂时无法导出 PDF" in response.text
+
+
+@pytest.mark.parametrize("target", ["pointer", "trip"])
+def test_malformed_yaml_is_a_localized_retry_page(
+    plan_workspace: PlanWorkspace, target: str
+) -> None:
+    """Handle parse errors as well as deleted files through the localized export page.
+
+    Args:
+        plan_workspace: Isolated source tree.
+        target: Active pointer or snapshot metadata to corrupt.
+    """
+    path = (
+        plan_workspace.plans / "current.yaml"
+        if target == "pointer"
+        else plan_workspace.snapshot("alpha") / "trip.yaml"
+    )
+    path.write_text("broken: [")
+    with TestClient(create_app(allowed_logins=frozenset())) as client:
+        response = client.get("/api/export/pdf?locale=zh")
+    assert response.status_code == 503
+    assert "暂时无法导出 PDF" in response.text
