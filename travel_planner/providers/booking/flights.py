@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 def _to_offer(o: FlightOffer) -> Offer:
     return Offer(
         provider_id="flights",
+        source=o.source,
         kind="flight",
         price=o.price_usd,
         currency="USD",
@@ -41,10 +42,12 @@ class FlightsProvider:
     kind: ProviderKind = "booking"
 
     def capabilities(self) -> Capabilities:
-        return Capabilities(regions=frozenset({"*"}), notes="SerpAPI / RapidAPI flight search")
+        return Capabilities(
+            regions=frozenset({"*"}), notes="Skyscanner; explicit Google alternative"
+        )
 
     def is_available(self, settings: Settings) -> bool:
-        return bool(settings.SERPAPI_API_KEY or settings.RAPIDAPI_KEY)
+        return bool(settings.APIFY_TOKEN or settings.SERPAPI_API_KEY)
 
     def search(self, params: object) -> list[Offer]:
         from travel_planner.sources.flights import FlightSearchClient, SearchParams

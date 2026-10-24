@@ -17,6 +17,7 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import MCPServerError, ResourceError, ToolError
 from mcp.types import ToolAnnotations
 
+from travel_planner.booking_search import BookingQuery, BookingSearchClient, BookingSearchResult
 from travel_planner.decisions import CandidateScores, ConfiguredDecisions, JevDecisions
 from travel_planner.mcp_workflow import (
     DEFAULT_WALK_MAX_METERS,
@@ -119,6 +120,43 @@ def build_server(
         idempotent_hint=True,
         open_world_hint=allow_network,
     )
+
+    @server.tool(annotations=network_read)
+    def booking_search(query: BookingQuery, refresh: bool = False) -> BookingSearchResult:
+        """Research named-source flights, hotels, rentals and homes without booking.
+
+        Exact-source selection, no silent Google substitution, booking or payment.
+        Supported: Skyscanner flights, KAYAK hotels/cars, Airbnb homes and
+        Trip.com hotel room/rate plans (one room). Trip.com is explicitly the
+        international source, not a claim of domestic Ctrip inventory parity.
+        Shenzhou cars use an official anonymous endpoint, no Apify credential:
+        supply shenzhou_location city IDs and GCJ-02 pickup point, China-local
+        clocks and CNY. Returned daily prices are not all-in rental totals.
+        Pending means repeat this SAME query to resume, not that no offers exist.
+        Refresh starts a new search only after a terminal previous run. Results
+        include metadata.options and option_columns for the existing comparison
+        table: merge metadata into the matching reservation via plan_replace_draft
+        with a current revision, preserving other metadata and previous research.
+        Listed candidates retain unverified fees/conditions and are not certified
+        comparable merely because they carry a numeric price. Never change the
+        active itinerary or chosen option merely to demonstrate access.
+
+        Args:
+            query: Explicit dates, airports/locations, occupancy and rental conditions.
+            refresh: Refresh terminal research; actor sources consume free allowance.
+
+        Returns:
+            Resumable source research with honest unknowns and reusable table rows.
+        """
+        with _expected_errors(ToolError):
+            if not allow_network:
+                raise WorkflowError(
+                    "network_disabled: booking research requires server network access"
+                )
+            cache = store._contained(store.workspace / "plans" / "cache" / "booking-search")
+            return BookingSearchClient(
+                pipeline.settings(), cache, max_calls=max_provider_calls
+            ).search(query, refresh=refresh)
 
     @server.tool(annotations=read)
     def plan_list() -> PlanList:
