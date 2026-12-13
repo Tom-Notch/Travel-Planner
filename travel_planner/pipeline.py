@@ -125,7 +125,7 @@ PIPELINE_WORKFLOW: str = """Travel planning workflow
    with server-owned network access enabled, it prebuilds BOTH zh/en PDF guides
    before returning. Check pdf_exports.locales for ready; retry activation to
    recover a failed language without rebuilding ready files. Offline activation
-   never calls providers and reports network_disabled for missing PDFs. Downloads
+   never calls providers and prepares PDFs without network imagery. Downloads
    only serve ready revision-matched files; they never render on demand. Complete
    all edits, translations and execution checks BEFORE this final activation.
 9. On revision_conflict, reread and reconcile; never blindly retry stale writes.
@@ -739,7 +739,7 @@ class PlanPipeline:
         marks the copy as activation-owned, then atomically points
         ``plans/current.yaml`` at it. The artifact itself is never modified.
         At the workflow tail, prepare both PDF locales using the server's network
-        policy. Offline activation skips missing PDFs. Renderer failures do not
+        policy. Offline activation renders without network imagery. Renderer failures do not
         undo a valid published plan; their readiness is returned explicitly.
 
         Args:

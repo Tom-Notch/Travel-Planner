@@ -48,10 +48,7 @@ export function BookingsPanel({ reservations }: Props) {
         : t("bookings.estimated", { amount: fmtCurrency(totals.total) });
 
   return (
-    <details
-      open
-      className="group rounded-lg border border-zinc-200 bg-white/80 dark:border-zinc-800 dark:bg-zinc-900/60"
-    >
+    <details className="group rounded-lg border border-zinc-200 bg-white/80 dark:border-zinc-800 dark:bg-zinc-900/60">
       <summary className="flex cursor-pointer list-none items-baseline justify-between gap-2 px-3 py-2 text-sm font-semibold text-zinc-900 select-none dark:text-zinc-100">
         <span>{t("bookings.title")}</span>
         <span className="text-xs font-normal text-zinc-500">

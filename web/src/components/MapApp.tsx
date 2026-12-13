@@ -168,7 +168,10 @@ export function MapApp() {
       <main className="relative h-full w-full">
         {/* Unified control bar — language (left) · map (center) · theme (right).
             On mobile it sits just below the full-width title bar. */}
-        <div className="absolute inset-x-0 top-18 z-30 grid grid-cols-3 items-start px-2 md:top-2">
+        <div
+          data-testid="map-controls"
+          className="absolute inset-x-0 top-18 z-30 grid grid-cols-3 items-start px-2 md:top-2"
+        >
           <div className="justify-self-start">
             <LanguageToggle />
           </div>
@@ -183,26 +186,15 @@ export function MapApp() {
           </div>
           <div className="flex items-center gap-2 justify-self-end">
             <LiveStatusBadge />
-            <span
-              className={`absolute right-2 top-14 max-w-64 rounded-md bg-white/90 px-2 py-1 text-xs shadow-sm md:static md:max-w-40 md:bg-transparent md:p-0 md:shadow-none dark:bg-zinc-900/90 md:dark:bg-transparent ${bundle.execution_check?.status === "feasible" ? "text-emerald-600 dark:text-emerald-400" : bundle.execution_check?.status === "invalid" ? "text-red-600 dark:text-red-400" : "text-zinc-500"}`}
-              title={
-                bundle.execution_check?.issues.join("; ") ||
-                bundle.execution_check?.scope
-              }
-              role="status"
-            >
-              {bundle.execution_check?.status === "feasible"
-                ? locale === "zh"
-                  ? "已按记录条件校验"
-                  : "Checked against recorded conditions"
-                : bundle.execution_check?.status === "invalid"
-                  ? locale === "zh"
-                    ? "行程存在执行冲突"
-                    : "Execution conflicts"
-                  : locale === "zh"
-                    ? "尚未校验可执行性"
-                    : "Executability not checked"}
-            </span>
+            {bundle.execution_check?.status === "invalid" && (
+              <span
+                className="hidden text-xs text-red-600 md:inline"
+                role="status"
+                title={bundle.execution_check.issues.join("; ")}
+              >
+                {locale === "zh" ? "行程存在执行冲突" : "Execution conflicts"}
+              </span>
+            )}
             <ThemeToggle />
           </div>
         </div>

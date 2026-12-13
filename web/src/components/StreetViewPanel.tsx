@@ -94,9 +94,12 @@ export function StreetViewPanel({
   const showPlaceName = title != null && title !== placeName;
 
   return (
-    <aside className="absolute bottom-3 left-3 right-3 z-10 overflow-hidden rounded-md border border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-zinc-950 sm:bottom-auto sm:left-auto sm:right-4 sm:top-4 sm:w-96">
+    <aside
+      data-testid="place-preview"
+      className="absolute inset-x-3 top-31 z-20 max-h-[calc(100dvh-15rem)] overflow-y-auto rounded-md border border-zinc-200 bg-white shadow-xl md:inset-x-auto md:right-4 md:top-16 md:max-h-[calc(100dvh-5rem)] md:w-[min(24rem,calc(100%-2rem))] dark:border-zinc-800 dark:bg-zinc-950"
+    >
       {/* Tab bar */}
-      <div className="flex items-center border-b border-zinc-200 dark:border-zinc-800 pl-1 pr-2">
+      <div className="sticky top-0 z-10 bg-white dark:bg-zinc-950 flex items-center border-b border-zinc-200 dark:border-zinc-800 pl-1 pr-2">
         {(["photo", "street"] as Tab[]).map((tab) => (
           <button
             key={tab}
@@ -115,7 +118,7 @@ export function StreetViewPanel({
           type="button"
           aria-label={t("sv.close")}
           onClick={onClose}
-          className="ml-auto inline-flex size-7 items-center justify-center rounded-full text-zinc-500 transition-colors hover:bg-zinc-100 dark:hover:bg-zinc-800"
+          className="ml-auto inline-flex size-11 shrink-0 items-center justify-center rounded-full text-zinc-500 transition-colors hover:bg-zinc-100 dark:hover:bg-zinc-800"
         >
           <X className="size-3.5" aria-hidden="true" />
         </button>

@@ -122,7 +122,7 @@ def prepare_pdf_exports(
     Freeze source between matching hash observations. Serialize same-revision
     builders across processes; publish complete PDFs by atomic rename. A retry
     reuses ready languages and rebuilds only missing/failed ones. Download routes
-    never call this function. Offline policy never invokes the network renderer.
+    never call this function. Offline policy renders without provider maps or photos.
 
     Args:
         plan: Published snapshot with its browser identity.
@@ -150,9 +150,9 @@ def prepare_pdf_exports(
         status = read_pdf_status(plans_root, revision)
         needed = [locale for locale in PDF_LOCALES if status.locales[locale] != "ready"]
         for locale in needed:
-            status.locales[locale] = "preparing" if allow_network else "network_disabled"
+            status.locales[locale] = "preparing"
         _dump_json(directory / "status.json", status.model_dump(mode="json"))
-        if not needed or not allow_network:
+        if not needed:
             return status
         with tempfile.TemporaryDirectory(prefix=".prepare-", dir=directory) as temporary:
             root = Path(temporary)
@@ -163,7 +163,15 @@ def prepare_pdf_exports(
                 try:
                     result = export_pdf(
                         pinned,
-                        settings=settings,
+                        settings=settings
+                        if allow_network
+                        else Settings(
+                            _env_file=None,
+                            GOOGLE_MAPS_API_KEY="",
+                            AMAP_SERVICE_KEY="",
+                            AMAP_JS_KEY="",
+                            BAIDU_MAPS_AK="",
+                        ),
                         locale=locale,
                         map_provider=detect_map_provider(
                             trip.metadata.primary_destination, trip.metadata.timezone_default

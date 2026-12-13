@@ -147,8 +147,8 @@ def test_preparation_is_idempotent_offline_and_concurrency_safe(
         pdf_renderer: Actual calls made by preparation.
     """
     revision = prepare(plan_workspace, allow_network=False)
-    assert read_pdf_status(plan_workspace.plans, revision).locales["en"] == "network_disabled"
-    assert pdf_renderer == []
+    assert read_pdf_status(plan_workspace.plans, revision).locales["en"] == "ready"
+    assert len(pdf_renderer) == 2
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert list(pool.map(lambda _: prepare(plan_workspace), range(2))) == [revision] * 2
     assert len(pdf_renderer) == 2
