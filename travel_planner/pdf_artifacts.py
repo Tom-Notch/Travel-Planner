@@ -145,13 +145,6 @@ def prepare_pdf_exports(
     trip = load_trip(plan.directory)
     if tracker.revision(plan).revision != revision:
         raise ValueError("Plan changed while preparing PDFs")
-    # Static Amap tiles do not need a browser-domain whitelist. Keep network
-    # access opt-in and let the exporter fill gaps with the local route diagram.
-    provider = (
-        "amap"
-        if allow_network and settings.AMAP_SERVICE_KEY
-        else detect_map_provider(trip.metadata.primary_destination, trip.metadata.timezone_default)
-    )
     directory = pdf_directory(plans_root, revision)
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (directory / ".prepare.lock").open("a") as lock:
@@ -182,7 +175,9 @@ def prepare_pdf_exports(
                             BAIDU_MAPS_AK="",
                         ),
                         locale=locale,
-                        map_provider=provider,
+                        map_provider=detect_map_provider(
+                            trip.metadata.primary_destination, trip.metadata.timezone_default
+                        ),
                         export_root=root / locale / "output",
                         cache_root=cache,
                         web_root=web_root,
