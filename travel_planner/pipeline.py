@@ -25,12 +25,17 @@ from pathlib import Path
 from typing import Any, Literal
 
 import httpx
+import polyline
 from dotenv import dotenv_values
 from pydantic import BaseModel, Field
 
 from travel_planner.config import Settings, detect_map_provider
 from travel_planner.connections import compute_needed_connections
-from travel_planner.enrichers.amap_directions import fetch_amap_route
+from travel_planner.enrichers.amap_directions import (
+    fetch_amap_route,
+    gcj02_to_wgs84,
+    wgs84_to_gcj02,
+)
 from travel_planner.enrichers.geocode import GeocodeResult, geocode
 from travel_planner.live_updates import ActivePlan
 from travel_planner.mcp_workflow import (
@@ -221,6 +226,55 @@ class ActivationResult(BaseModel):
     pdf_error: Literal["preparation_failed"] | None = None
 
 
+def _fetch_amap_metro(
+    key: str, origin: tuple[float, float], destination: tuple[float, float]
+) -> CachedRoute | None:
+    def location(point: tuple[float, float]) -> str:
+        lat, lng = wgs84_to_gcj02(*point)
+        return f"{lng:.6f},{lat:.6f}"
+
+    start = location(origin)
+    address = httpx.get(
+        "https://restapi.amap.com/v3/geocode/regeo",
+        params={"key": key, "location": start},
+        timeout=8,
+    ).json()
+    city = address.get("regeocode", {}).get("addressComponent", {}).get("citycode")
+    if not isinstance(city, str) or not city:
+        return None
+    result = httpx.get(
+        "https://restapi.amap.com/v3/direction/transit/integrated",
+        params={
+            "key": key,
+            "origin": start,
+            "destination": location(destination),
+            "city": city,
+            "extensions": "all",
+            "strategy": "2",
+        },
+        timeout=12,
+    ).json()
+    for option in result.get("route", {}).get("transits", []):
+        lines = [
+            line
+            for segment in option.get("segments", [])
+            for line in (segment.get("bus") or {}).get("buslines", [])
+        ]
+        for line in lines:
+            if line.get("type") != "地铁线路" or not line.get("polyline"):
+                continue
+            points = []
+            for pair in line["polyline"].split(";"):
+                lng, lat = map(float, pair.split(","))
+                points.append(gcj02_to_wgs84(lat, lng))
+            if len(set(points)) >= 3 and all(
+                math.dist(actual, expected) <= 0.01
+                for actual, expected in ((points[0], origin), (points[-1], destination))
+            ):
+                return CachedRoute(polyline=polyline.encode(points))
+    return None
+
+
 def _fetch_route(
     provider: Provider,
     origin: tuple[float, float],
@@ -231,6 +285,10 @@ def _fetch_route(
     """No global cache, no implicit settings, and no raw provider errors/logs."""
     request_mode: str = "walking" if mode == TransitMode.WALKING else "driving"
     if provider == "amap":
+        if mode == TransitMode.SUBWAY:
+            return _fetch_amap_metro(settings.AMAP_SERVICE_KEY, origin, destination)
+        if mode == TransitMode.TRAIN:
+            return None  # Intercity stop coordinates are not a track shape.
         # The legacy client logs exception URLs; discard that stream here.
         with redirect_stderr(io.StringIO()):
             result: dict[str, Any] | None = fetch_amap_route(
@@ -243,8 +301,9 @@ def _fetch_route(
         "mode": request_mode,
         "key": settings.GOOGLE_MAPS_API_KEY,
     }
-    if mode == TransitMode.BUS:
-        params.update(mode="transit", transit_mode="bus")
+    rail = mode in {TransitMode.TRAIN, TransitMode.SUBWAY}
+    if mode == TransitMode.BUS or rail:
+        params.update(mode="transit", transit_mode=mode.value)
     response: httpx.Response = httpx.get(
         "https://maps.googleapis.com/maps/api/directions/json", params=params, timeout=12.0
     )
@@ -254,6 +313,34 @@ def _fetch_route(
         return None
     route: dict[str, Any] = data["routes"][0]
     legs: list[dict[str, Any]] = route.get("legs") or []
+    if rail:
+        transit_steps = [
+            step
+            for leg in legs
+            for step in leg.get("steps", [])
+            if step.get("travel_mode") == "TRANSIT"
+        ]
+        if len(transit_steps) != 1:
+            return None
+        step = transit_steps[0]
+        vehicle = step.get("transit_details", {}).get("line", {}).get("vehicle", {}).get("type")
+        accepted = (
+            {"SUBWAY", "METRO_RAIL"}
+            if mode == TransitMode.SUBWAY
+            else {"RAIL", "HEAVY_RAIL", "COMMUTER_TRAIN", "HIGH_SPEED_TRAIN", "LONG_DISTANCE_TRAIN"}
+        )
+        encoded = step.get("polyline", {}).get("points", "")
+        points = polyline.decode(encoded)
+        if (
+            vehicle not in accepted
+            or len(set(points)) < 3
+            or any(
+                math.dist(actual, expected) > 0.01
+                for actual, expected in ((points[0], origin), (points[-1], destination))
+            )
+        ):
+            return None
+        return CachedRoute(polyline=encoded)
     if mode == TransitMode.BUS and not any(
         step.get("transit_details", {}).get("line", {}).get("vehicle", {}).get("type") == "BUS"
         for leg in legs
@@ -398,6 +485,7 @@ class PlanPipeline:
             encoded: str | None,
             start_id: str | None,
             end_id: str | None,
+            route_provider: Provider | None = selected,
         ) -> CachedRoute | None:
             nonlocal calls
             outcome: RouteOutcome = RouteOutcome(
@@ -405,10 +493,10 @@ class PlanPipeline:
                 kind=kind,
                 mode=mode.value if mode else None,
                 status="unavailable",
-                provider=selected,
+                provider=route_provider,
             )
             outcomes.append(outcome)
-            if mode in {TransitMode.FLIGHT, TransitMode.TRAIN, TransitMode.SUBWAY}:
+            if mode == TransitMode.FLIGHT:
                 outcome.status = "not_required"
                 return None
             start: Place | None = draft.places.get(start_id) if start_id else None
@@ -428,7 +516,7 @@ class PlanPipeline:
             if not self.allow_network:
                 outcome.reason = "network_disabled"
                 return None
-            if selected is None:
+            if route_provider is None:
                 outcome.reason = "credentials_missing"
                 return None
             allowed_modes: set[TransitMode] = {
@@ -439,8 +527,10 @@ class PlanPipeline:
                 # Airport/rental shuttles run on public roads: driving geometry.
                 TransitMode.SHUTTLE,
             }
-            if selected == "google":
-                allowed_modes.add(TransitMode.BUS)
+            if route_provider == "google":
+                allowed_modes.update({TransitMode.BUS, TransitMode.TRAIN, TransitMode.SUBWAY})
+            elif route_provider == "amap":
+                allowed_modes.add(TransitMode.SUBWAY)
             if mode not in allowed_modes:
                 outcome.reason = "unsupported_mode"
                 return None
@@ -455,7 +545,7 @@ class PlanPipeline:
                 assert end.lng is not None
                 assert mode is not None
                 route: CachedRoute | None = self._route_fetcher(
-                    selected, (start.lat, start.lng), (end.lat, end.lng), mode, settings
+                    route_provider, (start.lat, start.lng), (end.lat, end.lng), mode, settings
                 )
                 if route is None:
                     outcome.reason = "provider_unavailable"
@@ -483,6 +573,26 @@ class PlanPipeline:
                     item.from_place_id,
                     item.to_place_id,
                 )
+                if (
+                    route is None
+                    and provider == "auto"
+                    and item.mode == TransitMode.SUBWAY
+                    and outcomes[-1].reason in {"provider_unavailable", "invalid_provider_geometry"}
+                ):
+                    alternate: Provider = "amap" if selected == "google" else "google"
+                    if (
+                        self._provider(alternate, settings, draft.metadata.primary_destination)
+                        is not None
+                    ):
+                        route = refresh(
+                            item.id,
+                            "item",
+                            item.mode,
+                            item.polyline,
+                            item.from_place_id,
+                            item.to_place_id,
+                            alternate,
+                        )
                 if route is not None:
                     item.polyline = route.polyline
                     item.distance_meters = route.distance_meters

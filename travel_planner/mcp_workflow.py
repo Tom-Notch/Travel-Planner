@@ -29,6 +29,7 @@ from travel_planner.connections import Connection, compute_needed_connections
 from travel_planner.execution import check_execution
 from travel_planner.models import (
     Base,
+    BookingStatus,
     Day,
     Item,
     ItemType,
@@ -629,6 +630,7 @@ def validate_draft(draft: DraftTrip) -> ValidationReport:
     _check_ids([place.id for place in draft.places.values()], "places", issues)
     _check_ids([item.id for day in draft.days for item in day.items], "items", issues)
     _check_ids([reservation.id for reservation in draft.reservations], "reservations", issues)
+    reservations_by_id = {reservation.id: reservation for reservation in draft.reservations}
     dates: set[date] = set()
     day: DraftDay
     item: DraftItem
@@ -658,6 +660,21 @@ def validate_draft(draft: DraftTrip) -> ValidationReport:
             issues.append(f"day {day.date}: connections are derived; use route_cache instead")
         for item in day.items:
             label: str = f"item {item.id}"
+            if item.reservation_id is not None:
+                reservation = reservations_by_id.get(item.reservation_id)
+                if reservation is None:
+                    issues.append(
+                        f"{label}: dangling reservation reference {item.reservation_id!r}"
+                    )
+                else:
+                    item_booked = item.booking_status in {
+                        BookingStatus.CONFIRMED,
+                        BookingStatus.COMPLETED,
+                    }
+                    if item_booked != _is_booked(reservation):
+                        readiness.append(
+                            f"{label}: booking status disagrees with reservation {reservation.id!r}"
+                        )
             ref: str | None
             for ref in (item.place_id, item.from_place_id, item.to_place_id):
                 if ref is not None and ref not in draft.places:

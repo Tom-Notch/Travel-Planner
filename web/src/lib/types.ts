@@ -120,6 +120,7 @@ export interface Item {
   cost_estimate_per_person?: number | null;
   cost_total?: number | null;
   booking_url?: string | null;
+  reservation_id?: string | null;
   booking_status: BookingStatus;
   confirmation_code?: string | null;
   tags: string[];

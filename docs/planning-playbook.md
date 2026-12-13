@@ -108,3 +108,24 @@ clear error, never a broken plan.
 job; you only decide the itinerary content. If you ever feel the urge to edit a
 YAML file or a coordinate by hand, that's a signal a command is missing — say so
 instead of hand-hacking.
+
+### Rail, metro and ferry geometry
+
+Try transit routing before falling back. Google transit accepts matching direct
+rail/metro geometry; Amap metro can return a line polyline, but intercity rail
+results with only station coordinates are not a track shape. For routes not
+covered by these APIs, use a sourced WGS-84 GeoJSON extract or OSM API/Overpass
+JSON and independently check the route's ordered station/port list.
+
+```sh
+python -m travel_planner.rail_geometry PLAN_ID ITEM_ID route-spec.json tracks.geojson
+```
+
+The spec contains `stops` (ordered `[lat, lon]` coordinates including both ends),
+`source` (URL and attribution), and optionally `corridors` (one list of track-name
+preferences per pair of stops). Use a route-specific source or constrain the
+extract where parallel services diverge; inspect the output against the published
+station sequence before activating the draft. Ferry GeoJSON features must be
+tagged `route=ferry` (or `fclass=ferry`); OSM ferry ways must have `route=ferry`.
+The tool does not connect disconnected edges, use roads, or invent sea passages.
+It updates the draft only; validate, build and activate normally.

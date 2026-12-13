@@ -766,3 +766,28 @@ def test_export_pdf_plan_keeps_preview_cache_in_the_workspace_artifact(
     assert caches[0].parent.name == "cache"
     cached: dict[str, Any] = json.loads(caches[0].read_text(encoding="utf-8"))
     assert {key.split(":", 1)[0] for key in cached} == set(fetched)
+
+
+def test_auto_metro_retries_other_provider(workspace: Path) -> None:
+    attempts: list[Provider] = []
+
+    def fetch(
+        provider: Provider,
+        start: tuple[float, float],
+        end: tuple[float, float],
+        mode: TransitMode,
+        settings: Settings,
+    ) -> CachedRoute | None:
+        if mode == TransitMode.SUBWAY:
+            attempts.append(provider)
+            if len(attempts) == 1:
+                return None
+            return CachedRoute(polyline=polyline.encode([start, end]))
+        return fixture_route(provider, start, end, mode, settings)
+
+    pipeline = PlanPipeline(workspace, allow_network=True, route_fetcher=fetch)
+    empty = pipeline.store.create(metadata())
+    view = pipeline.store.replace("trip", empty.revision, draft("subway"))
+    result = pipeline.routes_refresh(view.draft.metadata.id, view.revision)
+    assert attempts == ["google", "amap"]
+    assert any(o.mode == "subway" and o.status == "refreshed" for o in result.outcomes)

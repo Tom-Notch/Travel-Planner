@@ -132,28 +132,40 @@ export function itemDurationMinutes(item: Item): number | null {
   return null;
 }
 
+function isRailItem(item: Item): boolean {
+  return item.mode === "train" || item.mode === "subway";
+}
+
+export function missingRailGeometry(trip: Trip): Item[] {
+  return trip.days.flatMap((day) =>
+    day.items.filter(
+      (item) => item.type === "transit" && isRailItem(item) && !item.polyline,
+    ),
+  );
+}
+
 /**
  * Build the path for a transit/flight item, tagged with its coordinate system.
  *
  * A real routed polyline (or a flight's great-circle waypoints) always wins.
- * The straight endpoint-to-endpoint line is ONLY produced for teleport modes
- * (plane/train/subway); for any road mode we return an empty path rather than
- * fake a straight road. The map draws nothing for that leg, which is the honest
- * signal that its route has not been backfilled yet.
+ * Only flights may fall back to a straight endpoint-to-endpoint line.
  */
-function transitPath(
+export function transitPath(
   item: Item,
   placesById: Record<string, Place>,
 ): { path: LatLng[]; coordSystem: CoordSystem } {
   if (item.polyline) {
     return { path: decodePolyline(item.polyline), coordSystem: "wgs84" };
   }
-  if (item.waypoints && item.waypoints.length >= 2) {
+  if (!isRailItem(item) && item.waypoints && item.waypoints.length >= 2) {
     return { path: tuplesToPoints(item.waypoints), coordSystem: "wgs84" };
   }
-  // No real geometry. A straight endpoint line is only truthful for teleport
-  // modes — never for road transit.
-  if (isTeleportItem(item) && item.from_place_id && item.to_place_id) {
+  // Missing rail or road geometry must not look like an actual route.
+  if (
+    (item.type === "flight" || item.mode === "flight") &&
+    item.from_place_id &&
+    item.to_place_id
+  ) {
     const f = placesById[item.from_place_id];
     const t = placesById[item.to_place_id];
     if (f?.lat != null && f?.lng != null && t?.lat != null && t?.lng != null) {

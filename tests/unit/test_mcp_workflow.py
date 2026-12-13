@@ -534,3 +534,50 @@ def test_tool_errors_map_malformed_documents_to_sanitized_class_names() -> None:
     with pytest.raises(ToolError, match=r"^unreadable_plan: YAMLError$"):
         with _expected_errors(ToolError):
             raise yaml.YAMLError("secret-content")
+
+
+@pytest.mark.parametrize(
+    ("status", "state", "code", "conflict"),
+    [
+        ("confirmed", None, None, True),
+        ("unbooked", "booked", None, True),
+        ("confirmed", "booked", None, False),
+        ("completed", None, "CONFIRMED", False),
+        ("unbooked", None, None, False),
+    ],
+)
+def test_linked_booking_publish_readiness(
+    status: str, state: str | None, code: str | None, conflict: bool
+) -> None:
+    payload = draft_payload()
+    payload["days"][0]["items"] = [
+        {
+            "id": "check-in",
+            "title": "Check in",
+            "booking_status": status,
+            "reservation_id": "lodging",
+        }
+    ]
+    payload["reservations"] = [
+        {
+            "id": "lodging",
+            "type": "lodging",
+            "title": "Hotel",
+            "metadata": {"booking_state": state},
+            "confirmation_code": code,
+        }
+    ]
+    draft = DraftTrip.model_validate(payload)
+    result = validate_draft(draft)
+    assert result.structure_valid
+    assert result.render_ready is not conflict
+    if conflict:
+        assert "booking status disagrees" in result.readiness_issues[0]
+
+    item = draft.days[0].items[0]
+    item.reservation_id = None
+    assert validate_draft(draft).render_ready  # Legacy items are not matched by guesswork.
+    item.reservation_id = "nonexistent"
+    result = validate_draft(draft)
+    assert not result.structure_valid
+    assert "dangling reservation reference" in result.structural_issues[0]

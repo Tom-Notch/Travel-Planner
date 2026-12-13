@@ -143,6 +143,7 @@ class Item(BaseModel):
     cost_estimate_per_person: float | None = None  # USD
     cost_total: float | None = None  # USD (overrides per_person × headcount)
     booking_url: str | None = None
+    reservation_id: str | None = None  # Explicit link; never inferred from titles.
     booking_status: BookingStatus = BookingStatus.UNBOOKED
     confirmation_code: str | None = None
     tags: list[str] = Field(default_factory=list)

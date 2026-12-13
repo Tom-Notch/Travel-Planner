@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { segmentGlyph, visibleMidpoint, type LatLng } from "./trip-geometry";
+import type { Item, Place } from "./types";
+import {
+  transitPath,
+  segmentGlyph,
+  visibleMidpoint,
+  type LatLng,
+} from "./trip-geometry";
 
 describe("visibleMidpoint", () => {
   it("returns the true geometric middle of a 2-point leg (not an endpoint)", () => {
@@ -50,4 +56,33 @@ describe("segmentGlyph", () => {
     expect(segmentGlyph({ isFlight: false, mode: "driving" })).toBe("🚗");
     expect(segmentGlyph({ isFlight: false, mode: null })).toBe("🚗");
   });
+});
+
+describe("rail route fallback", () => {
+  it.each(["train", "subway"] as const)(
+    "never draws a %s endpoint shortcut",
+    (mode) => {
+      const item = {
+        type: "transit",
+        mode,
+        from_place_id: "a",
+        to_place_id: "b",
+        waypoints: [
+          [1, 2],
+          [3, 4],
+        ],
+      } as Item;
+      const places = { a: { lat: 1, lng: 2 }, b: { lat: 3, lng: 4 } } as Record<
+        string,
+        Place
+      >;
+      expect(transitPath(item, places).path).toEqual([]);
+      expect(
+        transitPath(
+          { ...item, polyline: "_p~iF~ps|U_ulLnnqC_mqNvxq" + "`@" },
+          places,
+        ).path,
+      ).toHaveLength(3);
+    },
+  );
 });

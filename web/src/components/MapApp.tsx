@@ -1,3 +1,4 @@
+import { missingRailGeometry } from "@/lib/trip-geometry";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { DayList } from "./DayList";
@@ -147,6 +148,7 @@ export function MapApp() {
   const activeApiKey =
     mapsCfg && activeRenderer ? activeRenderer.apiKey(mapsCfg) : undefined;
   const ActiveMap = activeRenderer?.Component;
+  const missingRail = missingRailGeometry(bundle.trip);
 
   return (
     <div className="relative h-dvh w-screen bg-zinc-50 dark:bg-zinc-950 md:grid md:grid-cols-[420px_1fr]">
@@ -204,6 +206,18 @@ export function MapApp() {
             <ThemeToggle />
           </div>
         </div>
+        {missingRail.length > 0 && ActiveMap && activeApiKey && (
+          <div
+            className="absolute left-2 top-30 z-20 max-w-60 rounded-md bg-white/95 px-2 py-1 text-xs shadow dark:bg-zinc-900/95 md:top-14"
+            title={missingRail
+              .map((item) => loc(item.title, item.title_en))
+              .join("\n")}
+          >
+            {locale === "zh"
+              ? `有 ${missingRail.length} 段火車／地鐵缺少軌道路線，地圖未畫線`
+              : `${missingRail.length} rail / metro legs hidden: track geometry unavailable`}
+          </div>
+        )}
         {mapsCfg === null ? (
           <div className="h-full flex items-center justify-center text-zinc-500 text-sm">
             {t("state.loadingMap")}
