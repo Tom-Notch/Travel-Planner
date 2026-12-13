@@ -491,6 +491,15 @@ async function renderPdf(browser, spec) {
     waitUntil: "networkidle",
     timeout: 30000,
   });
+  await page.evaluate(async () => {
+    await Promise.all(
+      [...document.querySelectorAll("img[data-route-fallback]")].map(async (image) => {
+        if (image.naturalWidth || !image.dataset.routeFallback) return;
+        image.src = image.dataset.routeFallback;
+        await image.decode();
+      }),
+    );
+  });
   await page.emulateMedia({ media: "print" });
   await page.pdf({
     path: spec.pdfPath,

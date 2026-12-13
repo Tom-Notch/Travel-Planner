@@ -19,6 +19,7 @@ from typing import Any, Literal
 from urllib.parse import urlencode
 
 import httpx
+import polyline
 from jinja2 import Environment
 
 from travel_planner.config import CACHE_DIR, OUTPUT_DIR, Settings
@@ -374,6 +375,13 @@ def export_pdf(
         for spec in map_specs
         if spec.id in rendered_map_ids
     }
+    fallbacks = {
+        spec.id: _relative_asset(maps_dir / f"{spec.id}-route.svg", export_root)
+        for spec in map_specs
+        if _route_diagram(spec, maps_dir / f"{spec.id}-route.svg")
+    }
+    for map_id, image in fallbacks.items():
+        map_lookup.setdefault(map_id, image)
     poi_images = (
         _fetch_poi_images(
             trip,
@@ -396,6 +404,9 @@ def export_pdf(
         provider=provider,
         locale=locale,
     )
+    context["overview_fallback"] = fallbacks.get("overview")
+    for day in context["days"]:
+        day["map_fallback"] = fallbacks.get(f"day-{day['date'].isoformat()}")
     html_path.write_text(_render_html(context), encoding="utf-8")
 
     render_spec = {
@@ -446,6 +457,54 @@ def _run_pdf_renderer(
             "PDF rendering failed. Run `cd web && npm install` to ensure "
             "Playwright is installed, then retry."
         ) from exc
+
+
+def _route_diagram(spec: MapScreenshotSpec, destination: Path) -> bool:
+    """Write a local SVG from the same geometry used for provider maps."""
+    paths = [
+        (
+            path,
+            polyline.decode(path.encoded_polyline)
+            if path.encoded_polyline
+            else [(p["lat"], p["lng"]) for p in (path.points or [])],
+        )
+        for path in spec.paths
+    ]
+    points = [(m.lat, m.lng) for m in spec.markers] + [p for _, line in paths for p in line]
+    if not points:
+        return False
+    south, north = min(p[0] for p in points), max(p[0] for p in points)
+    west, east = min(p[1] for p in points), max(p[1] for p in points)
+    scale = min(850 / max(east - west, 0.0001), 335 / max(north - south, 0.0001))
+
+    def pixel(lat: float, lng: float) -> tuple[float, float]:
+        return 450 + (lng - (west + east) / 2) * scale, 198 - (lat - (south + north) / 2) * scale
+
+    svg = [
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 435">',
+        '<rect width="900" height="435" fill="#f1f5f9"/>',
+    ]
+    for path, line in paths:
+        coords = " ".join(f"{x:.2f},{y:.2f}" for x, y in (pixel(*p) for p in line))
+        dash = ' stroke-dasharray="8 5"' if path.geodesic else ""
+        svg.append(
+            f'<polyline points="{coords}" fill="none" stroke="{path.color}" '
+            f'stroke-width="3"{dash}/>'
+        )
+    for marker in spec.markers:
+        x, y = pixel(marker.lat, marker.lng)
+        svg.append(
+            f'<circle cx="{x:.2f}" cy="{y:.2f}" r="4" fill="{marker.color}" stroke="white"/>'
+        )
+    caption = (
+        "行程路線圖（無底圖）" if spec.locale == "zh" else "Itinerary route diagram (no basemap)"
+    )
+    svg.append(
+        f'<text x="24" y="413" fill="#334155" font-family="sans-serif" font-size="16">'
+        f"{caption}</text></svg>"
+    )
+    destination.write_text("".join(svg), encoding="utf-8")
+    return True
 
 
 def _build_map_specs(
@@ -553,7 +612,7 @@ def _path_for_item(
             weight=4 if item.type == ItemType.FLIGHT else 5,
             duration_minutes=_item_duration_minutes(item),
         )
-    if item.from_place_id and item.to_place_id:
+    if item.type == ItemType.FLIGHT and item.from_place_id and item.to_place_id:
         start = places.get(item.from_place_id)
         end = places.get(item.to_place_id)
         if (
@@ -1296,7 +1355,9 @@ _HTML_TEMPLATE = """<!doctype html>
   <section class="section">
     <h2>{{ tr('Route Overview') }}</h2>
     {% if overview_map %}
-      <img class="map-image" src="{{ overview_map }}" alt="{{ tr('Full trip route overview') }}">
+      <img class="map-image" src="{{ overview_map }}"
+        data-route-fallback="{{ overview_fallback or '' }}"
+        alt="{{ tr('Full trip route overview') }}">
     {% elif not maps_enabled %}
       <div class="map-missing">
         {{ tr('Map screenshots are unavailable.') }}
@@ -1378,7 +1439,9 @@ _HTML_TEMPLATE = """<!doctype html>
       <h2>{{ day.title or tr("Day") }}</h2>
       {% if day.base %}<div class="muted">{{ tr('Base') }}: {{ day.base }}</div>{% endif %}
       {% if day.map_image %}
-        <img class="map-image" src="{{ day.map_image }}" alt="{{ day.heading }} route map">
+        <img class="map-image" src="{{ day.map_image }}"
+          data-route-fallback="{{ day.map_fallback or '' }}"
+          alt="{{ day.heading }} route map">
       {% endif %}
       {% if day.poi_images %}
         <div class="poi-grid">

@@ -339,3 +339,29 @@ def test_public_place_links_do_not_require_api_key() -> None:
     assert street_view is not None
     assert "layer=c" in street_view
     assert "21.31%2C-157.86" in street_view
+
+
+def test_local_route_diagram_without_basemap(tmp_path: Path) -> None:
+    """A plan with track geometry can render a map without a provider key."""
+    from travel_planner.exporters.pdf import MapPathSpec, MapScreenshotSpec, _route_diagram
+
+    destination = tmp_path / "route.svg"
+    spec = MapScreenshotSpec(
+        id="day",
+        title="Route",
+        output_path=str(destination),
+        markers=[],
+        paths=[
+            MapPathSpec(
+                color="#2563eb",
+                points=[
+                    {"lat": 23.5, "lng": 120.7},
+                    {"lat": 23.6, "lng": 120.8},
+                ],
+            )
+        ],
+    )
+    assert _route_diagram(spec, destination)
+    svg = destination.read_text()
+    assert "<polyline" in svg
+    assert "no basemap" in svg

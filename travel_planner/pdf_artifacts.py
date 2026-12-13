@@ -116,6 +116,7 @@ def prepare_pdf_exports(
     settings: Settings,
     web_root: Path,
     allow_network: bool,
+    force: bool = False,
 ) -> PdfExportStatus:
     """Complete both guidebooks before the final workflow call returns.
 
@@ -130,6 +131,7 @@ def prepare_pdf_exports(
         settings: Server-owned provider credentials.
         web_root: Existing web renderer and templates.
         allow_network: Server-owner policy, not a client-controlled permission.
+        force: Rebuild existing PDFs for the same plan revision.
 
     Returns:
         Per-language success/failure, without raw provider errors or secrets.
@@ -148,7 +150,7 @@ def prepare_pdf_exports(
     with (directory / ".prepare.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         status = read_pdf_status(plans_root, revision)
-        needed = [locale for locale in PDF_LOCALES if status.locales[locale] != "ready"]
+        needed = [locale for locale in PDF_LOCALES if force or status.locales[locale] != "ready"]
         for locale in needed:
             status.locales[locale] = "preparing"
         _dump_json(directory / "status.json", status.model_dump(mode="json"))
