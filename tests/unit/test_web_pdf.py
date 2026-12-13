@@ -251,3 +251,37 @@ def test_abandoned_preparation_is_not_reported_as_running(plan_workspace: PlanWo
         "zh": "failed",
         "en": "failed",
     }
+
+
+@pytest.mark.parametrize("online", [True, False])
+def test_activation_pdf_prefers_static_basemap_only_when_online(
+    plan_workspace: PlanWorkspace, monkeypatch: pytest.MonkeyPatch, online: bool
+) -> None:
+    """Use the static provider when allowed; never leak provider keys offline."""
+    seen = []
+
+    def fake_export(snapshot: Path, **kwargs: Any) -> Any:
+        from types import SimpleNamespace
+
+        seen.append((kwargs["map_provider"], kwargs["settings"].AMAP_SERVICE_KEY))
+        output = kwargs["export_root"]
+        output.mkdir(parents=True)
+        pdf = output / "guide.pdf"
+        pdf.write_bytes(b"%PDF-1.4")
+        return SimpleNamespace(pdf_path=pdf)
+
+    monkeypatch.setattr(pdf_artifacts, "export_pdf", fake_export)
+    result = prepare_pdf_exports(
+        ActivePlan(plan_workspace.snapshot("alpha"), "alpha"),
+        plans_root=plan_workspace.plans,
+        settings=Settings(_env_file=None, AMAP_SERVICE_KEY="fixture"),
+        web_root=plan_workspace.root / "web",
+        allow_network=online,
+    )
+    assert result.locales == {"zh": "ready", "en": "ready"}
+    assert len(seen) == 2
+    assert (
+        all(pair == ("amap", "fixture") for pair in seen)
+        if online
+        else all(not key for _, key in seen)
+    )
