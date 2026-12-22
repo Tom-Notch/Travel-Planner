@@ -1,3 +1,4 @@
+import { BagLabel } from "./DayBrief";
 import { useI18n, type MessageKey } from "@/lib/i18n";
 import type { Item, Place } from "@/lib/types";
 import { cn, formatCurrency, formatDuration, formatTime } from "@/lib/utils";
@@ -131,6 +132,7 @@ export function ItineraryItem({
             {loc(item.title, item.title_en)}
           </h4>
         </div>
+        <BagLabel item={item} />
         {place && (
           <div className="text-xs text-zinc-500 truncate">
             {loc(place.name, place.name_en)}
@@ -214,6 +216,13 @@ function TransitItemRow({
 }: TransitItemRowProps) {
   const { t, loc } = useI18n();
   const start = formatTime(item.time_window?.start ?? null);
+  const arrival = formatTime(item.time_window?.end ?? null);
+  const dateSuffix =
+    item.scheduled_start &&
+    item.scheduled_end &&
+    item.scheduled_end.slice(0, 10) !== item.scheduled_start.slice(0, 10)
+      ? " (" + item.scheduled_end.slice(5, 10) + ")"
+      : "";
   const isFlight = item.type === "flight";
   const emoji =
     MODE_EMOJI[item.mode ?? (isFlight ? "flight" : "driving")] ?? "🚗";
@@ -279,11 +288,13 @@ function TransitItemRow({
                 </span>
                 <span className="text-zinc-500">→ {t("flight.arrive")}</span>
                 <span className="font-medium">
-                  {arr} {arrTz}
+                  {arr}
+                  {dateSuffix} {arrTz}
                 </span>
               </>
             )}
           </div>
+          <BagLabel item={item} />
           {item.notes && (
             <p className="text-xs text-zinc-500 mt-1 line-clamp-2">
               {loc(item.notes, item.notes_en)}
@@ -313,8 +324,11 @@ function TransitItemRow({
       style={{ animationDelay: `${index * 30}ms` }}
     >
       <span className="text-sm">{emoji}</span>
-      <span className="flex-1 truncate">
-        <span className="text-zinc-500">{start && `${start} · `}</span>
+      <span className="flex-1 min-w-0 break-words">
+        <span className="font-medium tabular-nums">
+          {start && start + (arrival ? "–" + arrival + dateSuffix : "") + " · "}
+          {item.vehicle_id && item.vehicle_id + " · "}
+        </span>
         {item.mode
           ? MODE_LABEL_KEY[item.mode]
             ? t(MODE_LABEL_KEY[item.mode])
@@ -322,6 +336,7 @@ function TransitItemRow({
           : t("transit.transit")}{" "}
         {loc(from?.name, from?.name_en).split(" (")[0]} →{" "}
         {loc(to?.name, to?.name_en).split(" (")[0]}
+        <BagLabel item={item} />
       </span>
       {item.duration_seconds != null && (
         <span className="font-medium tabular-nums">

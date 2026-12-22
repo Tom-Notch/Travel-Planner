@@ -27,6 +27,32 @@ class PlanningModel(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
+class Luggage(PlanningModel):
+    """Record custody, not merely how many bags were packed."""
+
+    pieces: int = Field(ge=0)
+    stored_at: str | None = None
+    max_walk_m: int | None = Field(default=None, ge=0)
+
+    @property
+    def carried(self) -> int:
+        """Return the number of bags currently in hand."""
+        return 0 if self.stored_at else self.pieces
+
+    @property
+    def walk_limit(self) -> int | None:
+        """Return the explicit limit or a configurable carried-bag default."""
+        if self.max_walk_m is not None or not self.carried:
+            return self.max_walk_m
+        return 300 if self.carried >= 2 else 600
+
+    def can_change(self, other: Luggage, place: str) -> bool:
+        """Require a visit to storage before changing custody."""
+        return self.stored_at == other.stored_at or (
+            self.stored_at in (None, place) and other.stored_at in (None, place)
+        )
+
+
 class VisitWindow(PlanningModel):
     """An evidenced absolute-time window, including the full visit duration."""
 
@@ -53,6 +79,9 @@ class VisitCandidate(PlanningModel):
     title: str
     duration_seconds: int = Field(gt=0)
     windows: list[VisitWindow] = Field(min_length=1)
+    tags: list[str] = Field(default_factory=list)
+    bags_allowed: bool = True
+    luggage_after: Luggage | None = None
     required: bool = False
     utility: float = Field(default=1, ge=0)
     meal: MealSlot | None = None
@@ -79,6 +108,7 @@ class DayBoundary(PlanningModel):
     end_by: AwareDatetime
     modes: list[TravelMode] = Field(default_factory=default_modes, min_length=1)
     meals: list[MealWindow]
+    luggage: Luggage | None = None
     vehicle_place_id: str | None = None
     vehicle_end_place_id: str | None = None
     # Explicit recorded/user-supplied per-leg prices, not guessed by the model.
@@ -235,10 +265,20 @@ class PlanningOutcome(PlanningModel):
     """Stable orchestration outcomes without conflating missing evidence and no solution."""
 
     status: Literal[
-        "feasible", "not_found", "evidence_incomplete", "search_exhausted", "revision_conflict"
+        "feasible",
+        "not_found",
+        "evidence_incomplete",
+        "search_exhausted",
+        "revision_conflict",
+        "weather_checked",
+        "preview",
     ]
     revision: str
     run_id: str
+    suggestions: list[str] = Field(default_factory=list)
+    changes: list[str] = Field(default_factory=list)
+    available_minutes: int | None = None
+    spare_minutes: int | None = None
     issues: list[str] = Field(default_factory=list)
     provider_calls: int = 0
     cache_hits: int = 0

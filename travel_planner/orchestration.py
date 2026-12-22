@@ -444,10 +444,25 @@ class PlanOrchestrator:
             failed_queries=negative,
             on_failure=lambda: run.save_failed_queries(oracle.failed_queries),
         )
-        search: TrajectorySearch = TrajectorySearch(
-            problem, oracle, max_nodes=self.max_search_nodes
-        )
+        ranked: PlanningProblem = problem.model_copy(deep=True)
+        excluded: set[str] = set()
+        if current.draft.people:
+            for choice in ranked.candidates:
+                if any(set(choice.tags).intersection(p.avoid) for p in current.draft.people):
+                    if choice.required:
+                        raise WorkflowError(f"required visit {choice.id} conflicts with exclusions")
+                    excluded.add(choice.id)
+                else:
+                    choice.utility += sum(
+                        bool(set(choice.tags).intersection(p.interests))
+                        for p in current.draft.people
+                    ) / len(current.draft.people)
+        ranked.candidates = [c for c in ranked.candidates if c.id not in excluded]
+        search: TrajectorySearch = TrajectorySearch(ranked, oracle, max_nodes=self.max_search_nodes)
         record: ExecutionRecord | None = search.solve()
+        if record is not None:
+            record.problem = problem
+            record.omitted_candidates = sorted(set(record.omitted_candidates) | excluded)
         gaps: list[str] = sorted(oracle.failures | search.issues)
         run.event(
             "searched",

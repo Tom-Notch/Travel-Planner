@@ -19,6 +19,7 @@ from travel_planner.connections import attach_connections
 from travel_planner.execution import check_execution
 from travel_planner.storage import load_trip
 from travel_planner.time_engine import all_gaps, all_legs
+from travel_planner.weather import show_weather
 
 
 def build_static(snapshot_dir: Path, output_dir: Path, *, web_root: Path | None = None) -> None:
@@ -35,7 +36,7 @@ def build_static(snapshot_dir: Path, output_dir: Path, *, web_root: Path | None 
     gaps = all_gaps(trip)
 
     payload = {
-        "trip": trip.model_dump(mode="json"),
+        "trip": show_weather(trip),
         "legs": {k: [leg.model_dump(mode="json") for leg in v] for k, v in legs.items()},
         "gaps": [g.model_dump(mode="json") for g in gaps],
         "execution_check": execution.model_dump(mode="json"),

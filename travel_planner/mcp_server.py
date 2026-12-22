@@ -19,6 +19,7 @@ from mcp.types import ToolAnnotations
 
 from travel_planner.booking_search import BookingQuery, BookingSearchClient, BookingSearchResult
 from travel_planner.decisions import CandidateScores, ConfiguredDecisions, JevDecisions
+from travel_planner.field_workflow import field_operation
 from travel_planner.mcp_workflow import (
     DEFAULT_WALK_MAX_METERS,
     AnchorResult,
@@ -48,6 +49,8 @@ from travel_planner.planning_models import (
     VisitCandidate,
 )
 from travel_planner.planning_routes import RouteFetcher as PlanningRouteFetcher
+from travel_planner.replanning import ReplanRequest
+from travel_planner.weather import WeatherRequest
 
 
 @contextmanager
@@ -276,11 +279,16 @@ def build_server(
     def plan_orchestrate(
         plan_id: str,
         expected_revision: str,
-        problem: PlanningProblem,
+        problem: PlanningProblem | WeatherRequest | ReplanRequest,
         provider: ProviderChoice = "auto",
         retry_failed_routes: bool = False,
     ) -> PlanningOutcome:
-        """Construct a feasible trajectory from typed candidates and real supplier routes.
+        """Plan a trip, run a weather preflight or preview an on-trip revision.
+
+        Set problem.operation=weather to refresh dated point forecasts and rank
+        outdoor dates. Set operation=replan for a confirmed position and two anchors.
+        Preview changes, issues, ranked suggestions and slack; plan_activate with
+        change_id=run_id applies that exact proposal. No implicit activation.
 
         Code owns spatial/time continuity, meal coverage, required visits,
         precedence, budget and parked vehicles. The model supplies researched
@@ -299,6 +307,10 @@ def build_server(
             PlanningOutcome: Feasible witness or actionable unresolved outcome.
         """
         with _expected_errors(ToolError):
+            if isinstance(problem, (WeatherRequest, ReplanRequest)):
+                return field_operation(
+                    pipeline, plan_id, expected_revision, problem, provider, planning_route_fetcher
+                )
             return orchestrator.orchestrate(
                 plan_id,
                 expected_revision,
@@ -362,7 +374,10 @@ def build_server(
 
     @server.tool(annotations=activation)
     def plan_activate(
-        plan_id: str, expected_revision: str, snapshot_name: str | None = None
+        plan_id: str,
+        expected_revision: str,
+        snapshot_name: str | None = None,
+        change_id: str | None = None,
     ) -> ActivationResult:
         """Publish the final revision and prebuild both PDF languages at workflow end.
 
@@ -379,12 +394,15 @@ def build_server(
             plan_id (str): Explicit plan identifier.
             expected_revision (str): Revision returned by the last plan_get/write.
             snapshot_name (str | None): Target snapshot name; defaults to plan_id.
+            change_id: Optional preview run_id or previous activation undo_id.
 
         Returns:
             ActivationResult: Activated snapshot, previous pointer and validation.
         """
         with _expected_errors(ToolError):
-            return pipeline.plan_activate(plan_id, expected_revision, snapshot_name)
+            return pipeline.plan_activate(
+                plan_id, expected_revision, snapshot_name, change_id=change_id
+            )
 
     @server.resource("travel://plans", mime_type="application/json")
     def plans_resource() -> str:

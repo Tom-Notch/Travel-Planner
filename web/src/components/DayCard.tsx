@@ -1,5 +1,6 @@
 import { motion, AnimatePresence } from "framer-motion";
 
+import { DayBrief } from "./DayBrief";
 import { ItineraryItem } from "./ItineraryItem";
 import { useI18n } from "@/lib/i18n";
 import type { Base, Day, Item, Place } from "@/lib/types";
@@ -169,6 +170,7 @@ export function DayCard({ day, index, places, lodging = null }: Props) {
             className="overflow-hidden"
           >
             <div className="px-2 pb-2 space-y-0.5">
+              <DayBrief day={day} places={places} />
               {day.items.length === 0 ? (
                 <div className="text-xs text-zinc-400 px-2 py-3 italic">
                   {t("day.noItems")}

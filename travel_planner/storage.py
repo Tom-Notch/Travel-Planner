@@ -117,6 +117,10 @@ def load_trip(snapshot_dir: Path, *, draft: bool = False) -> Trip:
             for entry in payload:
                 reservations.append(Reservation(**entry))
 
+    # Files are grouped by reservation type; preserve the planner's cross-type order.
+    order: dict[str, int] = {key: i for i, key in enumerate(trip_yaml.get("reservation_order", []))}
+    if order:
+        reservations.sort(key=lambda r: order.get(r.id, len(order)))
     places_dir = snapshot_dir / "places"
     places: dict[str, Place] = {}
     if places_dir.exists():
@@ -194,6 +198,11 @@ def _day_from_payload(payload: dict[str, Any], *, draft: bool = False) -> Day:
                 "primary_timezone", payload.get("timezone", "Pacific/Honolulu")
             ),
             "pacing": payload.get("pacing"),
+            "completed_through": payload.get("completed_through"),
+            "observed_at": payload.get("observed_at"),
+            "forecasts": payload.get("forecasts", []),
+            "changes": payload.get("changes", []),
+            "changes_en": payload.get("changes_en", []),
             "items": items,
             "notes": payload.get("notes", ""),
             "notes_en": payload.get("notes_en"),
@@ -212,6 +221,8 @@ def write_trip(trip: Trip, snapshot_dir: Path) -> None:
         "bases": [b.model_dump(mode="json", exclude_none=True) for b in trip.bases],
         "budget": trip.budget.model_dump(mode="json", exclude_none=True),
     }
+    if trip.reservations:
+        trip_yaml["reservation_order"] = [r.id for r in trip.reservations]
     if trip.preferences:
         trip_yaml["preferences"] = trip.preferences
     if trip.notes:
@@ -239,6 +250,15 @@ def write_trip(trip: Trip, snapshot_dir: Path) -> None:
         ):
             if _src:
                 payload[_key] = _src
+        if day.completed_through and day.observed_at:
+            payload["completed_through"] = day.completed_through
+            payload["observed_at"] = day.observed_at.isoformat()
+        if day.forecasts:
+            payload["forecasts"] = [f.model_dump(mode="json") for f in day.forecasts]
+        if day.changes:
+            payload["changes"] = day.changes
+        if day.changes_en:
+            payload["changes_en"] = day.changes_en
         if day.pacing is not None:
             payload["pacing"] = day.pacing.value
         _dump_yaml(snapshot_dir / "days" / f"{day.date.isoformat()}.yaml", payload)

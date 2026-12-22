@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
+import { DayBrief } from "./DayBrief";
 import { ItineraryItem } from "./ItineraryItem";
 import { useI18n } from "@/lib/i18n";
 import { lodgingForNight } from "@/lib/lodging";
@@ -119,6 +120,9 @@ export function MobileDayDock({ trip, className }: Props) {
                   <X aria-hidden size={15} strokeWidth={2} />
                 </button>
               </div>
+            </div>
+            <div className="max-h-[27dvh] overflow-y-auto bg-white dark:bg-zinc-900">
+              <DayBrief day={expandedDay} places={trip.places} />
             </div>
             {/* Horizontal item scroller */}
             <div

@@ -29,6 +29,7 @@ import polyline
 from dotenv import dotenv_values
 from pydantic import BaseModel, Field
 
+from travel_planner.change_set import Change, read_change
 from travel_planner.config import Settings, detect_map_provider
 from travel_planner.connections import compute_needed_connections
 from travel_planner.enrichers.amap_directions import (
@@ -53,7 +54,12 @@ from travel_planner.mcp_workflow import (
 from travel_planner.models import ItemType, Place, TransitMode
 from travel_planner.pdf_artifacts import PdfExportStatus, prepare_pdf_exports
 from travel_planner.render.builder import build_static
-from travel_planner.storage import current_snapshot_name, set_current_snapshot, write_trip
+from travel_planner.storage import (
+    _atomic_write_text,
+    current_snapshot_name,
+    set_current_snapshot,
+    write_trip,
+)
 
 Provider = Literal["google", "amap"]
 ProviderChoice = Literal["auto", "google", "amap"]
@@ -65,6 +71,16 @@ PlaceResolver = Callable[[str, str, Settings], GeocodeResult | None]
 PIPELINE_WORKFLOW: str = """Travel planning workflow
 1. Discover tools and read provider_status and plan_list. Select an explicit plan_id.
 2. Read plan_get, or plan_create with typed metadata; retain the revision.
+   Before scheduling, confirm day shells and pins and use plan_orchestrate with
+   problem.operation=weather and targets (place_id, dates, optional goal sunrise,
+   cloud_sea or stars). Compare candidate dates; never move a booking by weather.
+   Recheck all actual stops before delivery. Report forecast_gaps and stale data.
+   Use individual interests/avoid, not a universal list. Record luggage custody.
+   Booked transport needs offset-aware scheduled_start/end on the leg itself.
+   For field reports use operation=replan, now, place_id, after_id, before_id,
+   luggage, explicit skip_ids, modes, buffer_minutes and researched candidates.
+   Review changes/issues. Apply the chosen preview with plan_activate(change_id=
+   run_id); reverse via change_id=undo_id with the latest revision.
 3. Clarify dates, destination, travelers, budget, pacing and constraints. The host
    agent performs reasoning; tools never autonomously book or pay.
 4. Resolve unknown places with place_resolve only if server-owned network access
@@ -222,6 +238,8 @@ class ActivationResult(BaseModel):
     validation: ValidationReport
     network_access: bool = False
     active_plan_changed: bool = True
+    changes: list[str] = Field(default_factory=list)
+    undo_id: str | None = None
     pdf_exports: PdfExportStatus | None = None
     pdf_error: Literal["preparation_failed"] | None = None
 
@@ -645,71 +663,71 @@ class PlanPipeline:
         """Publish a complete isolated revision artifact, entirely offline."""
         require_id(plan_id)
         with self.store._writer_lock(plan_id):
-            current: PlanView = self.store.get(plan_id)
-            if current.revision != expected_revision:
-                raise WorkflowError("revision_conflict: reread before building")
-            if not current.validation.render_ready:
-                raise WorkflowError(
-                    "not_render_ready: validate and resolve draft issues before build"
+            return self._build_locked(plan_id, expected_revision)
+
+    def _build_locked(self, plan_id: str, expected_revision: str) -> BuildArtifact:
+        """Materialize the pinned revision under the existing writer lock."""
+        current: PlanView = self.store.get(plan_id)
+        if current.revision != expected_revision:
+            raise WorkflowError("revision_conflict: reread before building")
+        if not current.validation.render_ready:
+            raise WorkflowError("not_render_ready: validate and resolve draft issues before build")
+        base: Path = self.store._contained(self.store.workspace / "plans" / "artifacts" / plan_id)
+        base.mkdir(parents=True, exist_ok=True)
+        fingerprint: str = hashlib.sha256(current.revision.encode()).hexdigest()
+        artifact: Path = self.store._contained(base / fingerprint)
+        if not artifact.exists():
+            temporary: Path = Path(tempfile.mkdtemp(prefix=".artifact-", dir=base))
+            try:
+                snapshot: Path = temporary / "snapshot"
+                write_trip(current.draft, snapshot)
+                (snapshot / "route_cache.json").write_text(
+                    json.dumps(
+                        {
+                            key: value.model_dump(mode="json")
+                            for key, value in current.draft.route_cache.items()
+                        },
+                        indent=2,
+                    ),
+                    encoding="utf-8",
                 )
-            base: Path = self.store._contained(
-                self.store.workspace / "plans" / "artifacts" / plan_id
-            )
-            base.mkdir(parents=True, exist_ok=True)
-            fingerprint: str = hashlib.sha256(current.revision.encode()).hexdigest()
-            artifact: Path = self.store._contained(base / fingerprint)
-            if not artifact.exists():
-                temporary: Path = Path(tempfile.mkdtemp(prefix=".artifact-", dir=base))
-                try:
-                    snapshot: Path = temporary / "snapshot"
-                    write_trip(current.draft, snapshot)
-                    (snapshot / "route_cache.json").write_text(
-                        json.dumps(
-                            {
-                                key: value.model_dump(mode="json")
-                                for key, value in current.draft.route_cache.items()
-                            },
-                            indent=2,
-                        ),
-                        encoding="utf-8",
-                    )
-                    web_root: Path = self.store._contained(self.store.workspace / "web")
-                    if (web_root / "dist").exists():
-                        self.store._contained(web_root / "dist")
-                        for entry in (web_root / "dist").rglob("*"):
-                            self.store._contained(entry)
-                    build_static(snapshot, temporary / "output", web_root=web_root)
-                    (temporary / "manifest.json").write_text(
-                        json.dumps(
-                            {
-                                "plan_id": plan_id,
-                                "revision": current.revision,
-                                "validation": current.validation.model_dump(mode="json"),
-                            },
-                            indent=2,
-                        ),
-                        encoding="utf-8",
-                    )
-                    os.replace(temporary, artifact)
-                finally:
-                    if temporary.exists():
-                        shutil.rmtree(temporary)
-            snapshot = self.store._contained(artifact / "snapshot")
-            output: Path = self.store._contained(artifact / "output")
-            index: Path = self.store._contained(output / "index.html")
-            data: Path = self.store._contained(output / "data" / "trip.json")
-            if not index.is_file() or not data.is_file() or not (snapshot / "trip.yaml").is_file():
-                raise WorkflowError("artifact_invalid: existing revision artifact is incomplete")
-            return BuildArtifact(
-                plan_id=plan_id,
-                revision=current.revision,
-                artifact_directory=str(artifact),
-                snapshot_directory=str(snapshot),
-                output_directory=str(output),
-                index_html=str(index),
-                trip_json=str(data),
-                validation=current.validation,
-            )
+                web_root: Path = self.store._contained(self.store.workspace / "web")
+                if (web_root / "dist").exists():
+                    self.store._contained(web_root / "dist")
+                    for entry in (web_root / "dist").rglob("*"):
+                        self.store._contained(entry)
+                build_static(snapshot, temporary / "output", web_root=web_root)
+                (temporary / "manifest.json").write_text(
+                    json.dumps(
+                        {
+                            "plan_id": plan_id,
+                            "revision": current.revision,
+                            "validation": current.validation.model_dump(mode="json"),
+                        },
+                        indent=2,
+                    ),
+                    encoding="utf-8",
+                )
+                os.replace(temporary, artifact)
+            finally:
+                if temporary.exists():
+                    shutil.rmtree(temporary)
+        snapshot = self.store._contained(artifact / "snapshot")
+        output: Path = self.store._contained(artifact / "output")
+        index: Path = self.store._contained(output / "index.html")
+        data: Path = self.store._contained(output / "data" / "trip.json")
+        if not index.is_file() or not data.is_file() or not (snapshot / "trip.yaml").is_file():
+            raise WorkflowError("artifact_invalid: existing revision artifact is incomplete")
+        return BuildArtifact(
+            plan_id=plan_id,
+            revision=current.revision,
+            artifact_directory=str(artifact),
+            snapshot_directory=str(snapshot),
+            output_directory=str(output),
+            index_html=str(index),
+            trip_json=str(data),
+            validation=current.validation,
+        )
 
     @contextmanager
     def _activation_lock(self) -> Iterator[None]:
@@ -730,7 +748,12 @@ class PlanPipeline:
             os.close(descriptor)
 
     def plan_activate(
-        self, plan_id: str, expected_revision: str, snapshot_name: str | None = None
+        self,
+        plan_id: str,
+        expected_revision: str,
+        snapshot_name: str | None = None,
+        *,
+        change_id: str | None = None,
     ) -> ActivationResult:
         """Publish a render-ready revision, then prebuild its bilingual guidebooks.
 
@@ -756,7 +779,41 @@ class PlanPipeline:
                 when the target snapshot is hand-maintained (no activation marker).
         """
         name: str = require_id(snapshot_name or plan_id)
-        artifact: BuildArtifact = self.plan_build(plan_id, expected_revision)
+        if change_id is None:
+            artifact: BuildArtifact = self.plan_build(plan_id, expected_revision)
+            with self.store._writer_lock(plan_id):
+                if self.store.get(plan_id).revision != expected_revision:
+                    raise WorkflowError("revision_conflict: changed before activation")
+                return self._publish(plan_id, name, artifact)
+        with self.store._writer_lock(plan_id):
+            current: PlanView = self.store.get(plan_id)
+            if current.revision != expected_revision:
+                raise WorkflowError("revision_conflict: preview again")
+            patch: Change = read_change(self.store, current, change_id)
+            if not current.validation.render_ready:
+                raise WorkflowError("not_render_ready: cannot guarantee undo of current revision")
+            path: Path = self.store._draft_path(plan_id)
+            original: str | None = path.read_text() if path.exists() else None
+            try:
+                edited: PlanView = self.store._write(plan_id, patch.draft)
+                artifact = self._build_locked(plan_id, edited.revision)
+                undo: str = Change(
+                    plan_id=plan_id,
+                    revision=edited.revision,
+                    draft=current.draft,
+                    changes=["Undo: restore previous itinerary"],
+                ).save(self.store)
+                result: ActivationResult = self._publish(plan_id, name, artifact)
+            except Exception:
+                if original is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    _atomic_write_text(path, original)
+                raise
+            return result.model_copy(update={"undo_id": undo, "changes": patch.changes})
+
+    def _publish(self, plan_id: str, name: str, artifact: BuildArtifact) -> ActivationResult:
+        """Swap a verified artifact and regenerate both locales under the activation lock."""
         plans_root: Path = self.store._contained(self.store.workspace / "plans")
         target: Path = self.store._contained(plans_root / "snapshots" / name)
         with self._activation_lock():
@@ -787,8 +844,12 @@ class PlanPipeline:
                 if target.exists():
                     os.replace(target, retired)
                 try:
+                    previous: str | None = current_snapshot_name(plans_root)
                     os.replace(staged, target)
-                except OSError:
+                    set_current_snapshot(plans_root, name)
+                except Exception:
+                    if target.exists() and not staged.exists():
+                        os.replace(target, staged)
                     if retired.exists() and not target.exists():
                         os.replace(retired, target)
                     raise
@@ -796,8 +857,6 @@ class PlanPipeline:
                 for leftover in (staged, retired):
                     if leftover.exists():
                         shutil.rmtree(leftover)
-            previous: str | None = current_snapshot_name(plans_root)
-            set_current_snapshot(plans_root, name)
             pdf_exports: PdfExportStatus | None = None
             pdf_error: Literal["preparation_failed"] | None = None
             try:

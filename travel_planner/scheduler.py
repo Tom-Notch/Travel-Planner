@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from travel_planner.planning_models import (
     DayBoundary,
     ExecutionRecord,
+    Luggage,
     PlanningProblem,
     RouteEvidence,
     ScheduledAction,
@@ -26,6 +27,7 @@ class SearchState:
     vehicle: str | None
     visited: frozenset[str]
     spent: int
+    bags: Luggage | None = None
 
 
 def instant(value: int) -> datetime:
@@ -81,6 +83,7 @@ class TrajectorySearch:
             day.vehicle_place_id,
             frozenset(),
             self.problem.fixed_cost_cents,
+            day.luggage,
         )
         result: tuple[list[ScheduledDay], SearchState] | None = self._day(
             0, initial, [], frozenset()
@@ -141,6 +144,10 @@ class TrajectorySearch:
             state.place, target, mode, instant(state.instant)
         )
         if route is None:
+            return None
+        limit: int | None = state.bags.walk_limit if state.bags else None
+        if mode == "walking" and limit is not None and route.distance_meters > limit:
+            self.issues.add(f"luggage_walk_limit:{state.place}:{target}:{limit}")
             return None
         end: int = state.instant + route.duration_seconds
         if end > int(day.end_by.timestamp()):
@@ -205,6 +212,12 @@ class TrajectorySearch:
         for candidate in self.candidates:
             if candidate.id in state.visited:
                 continue
+            if state.bags and state.bags.carried and not candidate.bags_allowed:
+                continue
+            if candidate.luggage_after and not (state.bags or Luggage(pieces=0)).can_change(
+                candidate.luggage_after, candidate.place_id
+            ):
+                continue
             if any(
                 edge.after == candidate.id and edge.before not in state.visited
                 for edge in self.problem.precedence
@@ -258,6 +271,7 @@ class TrajectorySearch:
                         arrived,
                         instant=end,
                         visited=arrived.visited | {candidate.id},
+                        bags=candidate.luggage_after or arrived.bags,
                         spent=arrived.spent + (candidate.cost_cents or 0),
                     )
                     covered: frozenset[str] = meals | (
@@ -289,8 +303,15 @@ class TrajectorySearch:
                 and following.vehicle_place_id != final.vehicle
             ):
                 continue
+            if (
+                following.luggage
+                and final.bags
+                and not final.bags.can_change(following.luggage, following.start_place_id)
+            ):
+                continue
             next_state = replace(
                 final,
+                bags=following.luggage or final.bags,
                 place=following.start_place_id,
                 instant=int(following.start.timestamp()),
             )
