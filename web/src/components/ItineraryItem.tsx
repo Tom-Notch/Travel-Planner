@@ -1,7 +1,9 @@
 import { BagLabel } from "./DayBrief";
+import { ItemTime } from "./ItemTime";
+import { rowTime, rowTitle, type RowTime } from "@/lib/item-time";
 import { useI18n, type MessageKey } from "@/lib/i18n";
 import type { Item, Place } from "@/lib/types";
-import { cn, formatCurrency, formatDuration, formatTime } from "@/lib/utils";
+import { cn, formatCurrency, formatDuration } from "@/lib/utils";
 import { useUIStore } from "@/stores/ui";
 
 interface Props {
@@ -12,6 +14,7 @@ interface Props {
   toPlace?: Place;
   seq?: number;
   dayColor?: string;
+  time?: RowTime;
 }
 
 const TYPE_EMOJI: Record<string, string> = {
@@ -57,6 +60,12 @@ export function ItineraryItem({
   toPlace,
   seq,
   dayColor,
+  time = rowTime(
+    item,
+    undefined,
+    fromPlace?.timezone ?? place?.timezone,
+    toPlace?.timezone ?? place?.timezone,
+  ),
 }: Props) {
   const { hoveredItemId, selectedItemId, setHoveredItem, setSelectedItem } =
     useUIStore();
@@ -69,6 +78,7 @@ export function ItineraryItem({
   if (isTransit) {
     return (
       <TransitItemRow
+        time={time}
         item={item}
         from={fromPlace}
         to={toPlace}
@@ -82,8 +92,6 @@ export function ItineraryItem({
   }
 
   // Activity / meal / lodging / free_time
-  const start = formatTime(item.time_window?.start ?? null);
-  const end = formatTime(item.time_window?.end ?? null);
   const cost =
     item.cost_total != null
       ? formatCurrency(item.cost_total)
@@ -98,24 +106,13 @@ export function ItineraryItem({
       onMouseLeave={() => setHoveredItem(null)}
       onClick={() => setSelectedItem(isSelected ? null : item.id)}
       className={cn(
-        "group flex items-start gap-3 rounded-md p-2 transition-colors cursor-pointer",
+        "group flex items-start gap-2 rounded-md p-2 transition-colors cursor-pointer",
         isHover && "bg-zinc-100 dark:bg-zinc-800",
         isSelected && "ring-1 ring-blue-500 bg-blue-50 dark:bg-blue-950",
       )}
       style={{ animationDelay: `${index * 30}ms` }}
     >
-      <div className="mt-0.5 w-12 shrink-0 text-xs text-zinc-500 tabular-nums">
-        {start ? (
-          <>
-            <div className="font-medium text-zinc-700 dark:text-zinc-200">
-              {start}
-            </div>
-            {end && <div className="text-zinc-400">{end}</div>}
-          </>
-        ) : (
-          <span className="text-zinc-400">{emoji}</span>
-        )}
-      </div>
+      <ItemTime item={item} time={time} />
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2">
           {seq != null && (
@@ -128,8 +125,8 @@ export function ItineraryItem({
             </span>
           )}
           <span className="text-base leading-none">{emoji}</span>
-          <h4 className="font-medium text-sm text-zinc-900 dark:text-zinc-100 truncate">
-            {loc(item.title, item.title_en)}
+          <h4 className="min-w-0 break-words font-medium text-sm text-zinc-900 dark:text-zinc-100">
+            {rowTitle(loc(item.title, item.title_en), time)}
           </h4>
         </div>
         <BagLabel item={item} />
@@ -195,6 +192,7 @@ export function ItineraryItem({
 
 interface TransitItemRowProps {
   item: Item;
+  time: RowTime;
   from?: Place;
   to?: Place;
   isHover: boolean;
@@ -206,6 +204,7 @@ interface TransitItemRowProps {
 
 function TransitItemRow({
   item,
+  time,
   from,
   to,
   isHover,
@@ -215,14 +214,7 @@ function TransitItemRow({
   index,
 }: TransitItemRowProps) {
   const { t, loc } = useI18n();
-  const start = formatTime(item.time_window?.start ?? null);
-  const arrival = formatTime(item.time_window?.end ?? null);
-  const dateSuffix =
-    item.scheduled_start &&
-    item.scheduled_end &&
-    item.scheduled_end.slice(0, 10) !== item.scheduled_start.slice(0, 10)
-      ? " (" + item.scheduled_end.slice(5, 10) + ")"
-      : "";
+  const timed = Boolean(time.start || time.end);
   const isFlight = item.type === "flight";
   const emoji =
     MODE_EMOJI[item.mode ?? (isFlight ? "flight" : "driving")] ?? "🚗";
@@ -236,8 +228,6 @@ function TransitItemRow({
       item.arr_timezone?.split("/").pop() ??
       to?.timezone?.split("/").pop() ??
       "";
-    const dep = formatTime(item.time_window?.start ?? null);
-    const arr = formatTime(item.time_window?.end ?? null);
     const via = item.tags
       .filter((t) => t.startsWith("via:"))
       .map((t) => t.split(":")[1]);
@@ -250,16 +240,14 @@ function TransitItemRow({
         onMouseLeave={() => onHover(false)}
         onClick={onClick}
         className={cn(
-          "flex items-start gap-3 rounded-md p-2 cursor-pointer border border-dashed transition-colors",
-          "border-sky-300 dark:border-sky-700 bg-sky-50/50 dark:bg-sky-950/30",
+          "flex items-start gap-2 rounded-md p-2 cursor-pointer ring-inset ring-1 transition-colors",
+          "ring-sky-300 dark:ring-sky-700 bg-sky-50/50 dark:bg-sky-950/30",
           isHover && "bg-sky-100/60 dark:bg-sky-900/40",
           isSelected && "ring-1 ring-sky-500",
         )}
         style={{ animationDelay: `${index * 30}ms` }}
       >
-        <div className="mt-0.5 w-12 shrink-0 text-xs text-zinc-500 tabular-nums">
-          {dep}
-        </div>
+        <ItemTime item={item} time={time} />
         <div className="flex-1 min-w-0">
           <div className="flex items-baseline gap-2">
             <span className="text-base">{emoji}</span>
@@ -277,21 +265,14 @@ function TransitItemRow({
               </span>
             )}
             {item.carrier && <span>{item.carrier}</span>}
-            <span className="text-zinc-400">·</span>
-            <span>{formatDuration(item.duration_seconds ?? null)}</span>
-            {arr && (
-              <>
-                <span className="text-zinc-400">·</span>
-                <span className="text-zinc-500">{t("flight.depart")}</span>
-                <span className="font-medium">
-                  {dep} {depTz}
-                </span>
-                <span className="text-zinc-500">→ {t("flight.arrive")}</span>
-                <span className="font-medium">
-                  {arr}
-                  {dateSuffix} {arrTz}
-                </span>
-              </>
+            {timed && !!item.duration_seconds && (
+              <span>{formatDuration(item.duration_seconds)}</span>
+            )}
+            {depTz && arrTz && depTz !== arrTz && (
+              <span>
+                {loc("时区", "Time zones")}: {depTz.replaceAll("_", " ")} →{" "}
+                {arrTz.replaceAll("_", " ")}
+              </span>
             )}
           </div>
           <BagLabel item={item} />
@@ -316,19 +297,18 @@ function TransitItemRow({
       onMouseLeave={() => onHover(false)}
       onClick={onClick}
       className={cn(
-        "flex items-center gap-3 px-2 py-1 ml-12 text-xs text-zinc-600 dark:text-zinc-400 cursor-pointer",
-        "border-l border-dashed border-zinc-300 dark:border-zinc-700",
+        "flex items-start gap-2 px-2 py-1 text-xs leading-5 text-zinc-600 dark:text-zinc-400 cursor-pointer",
         isHover && "text-zinc-900 dark:text-zinc-100",
         isSelected && "text-blue-600 dark:text-blue-400",
       )}
       style={{ animationDelay: `${index * 30}ms` }}
     >
+      <ItemTime item={item} time={time} />
       <span className="text-sm">{emoji}</span>
       <span className="flex-1 min-w-0 break-words">
-        <span className="font-medium tabular-nums">
-          {start && start + (arrival ? "–" + arrival + dateSuffix : "") + " · "}
-          {item.vehicle_id && item.vehicle_id + " · "}
-        </span>
+        {item.vehicle_id && (
+          <span className="font-medium">{item.vehicle_id} · </span>
+        )}
         {item.mode
           ? MODE_LABEL_KEY[item.mode]
             ? t(MODE_LABEL_KEY[item.mode])
@@ -338,7 +318,7 @@ function TransitItemRow({
         {loc(to?.name, to?.name_en).split(" (")[0]}
         <BagLabel item={item} />
       </span>
-      {item.duration_seconds != null && (
+      {timed && !!item.duration_seconds && (
         <span className="font-medium tabular-nums">
           {formatDuration(item.duration_seconds)}
         </span>

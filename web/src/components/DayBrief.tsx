@@ -1,3 +1,4 @@
+import { timeForRow, rowTitle } from "@/lib/item-time";
 import { useI18n } from "@/lib/i18n";
 import type { Day, Place, Item } from "@/lib/types";
 
@@ -27,10 +28,10 @@ export function DayBrief({
 }) {
   const { loc, locale } = useI18n();
   const reached = day.items.findIndex((i) => i.id === day.completed_through);
-  const next =
-    reached >= 0
-      ? day.items.slice(reached + 1).find((i) => !i.done)
-      : undefined;
+  const nextIndex =
+    reached >= 0 ? day.items.findIndex((i, n) => n > reached && !i.done) : -1;
+  const next = day.items[nextIndex];
+  const clock = next && timeForRow(day, nextIndex, places);
   const dest = next?.to_place_id ? places[next.to_place_id] : null;
   const changes =
     (locale === "en" && day.changes_en?.length
@@ -47,11 +48,12 @@ export function DayBrief({
       {next && (
         <div className="mb-1">
           <strong>
-            {loc("下一步", "Next")} · {next.time_window?.start?.slice(0, 5)}{" "}
+            {loc("下一步", "Next")}
+            {clock.start && " · " + clock.start}{" "}
           </strong>
           {dest
             ? "→ " + loc(dest.name, dest.name_en)
-            : loc(next.title, next.title_en)}
+            : rowTitle(loc(next.title, next.title_en), clock)}
           <BagLabel item={next} />
         </div>
       )}

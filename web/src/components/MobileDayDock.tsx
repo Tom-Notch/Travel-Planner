@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
+import { timeForRow } from "@/lib/item-time";
 import { DayBrief } from "./DayBrief";
 import { ItineraryItem } from "./ItineraryItem";
 import { useI18n } from "@/lib/i18n";
@@ -150,6 +151,7 @@ export function MobileDayDock({ trip, className }: Props) {
                       >
                         <ItineraryItem
                           item={item}
+                          time={timeForRow(expandedDay, i, trip.places)}
                           place={
                             item.place_id
                               ? trip.places[item.place_id]

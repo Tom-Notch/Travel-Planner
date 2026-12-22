@@ -21,6 +21,10 @@ Use each person's opt-in `interests` and `avoid` tags, never a universal interes
 profile. Record `luggage` at the day start, and `luggage_after` for real drop-off
 and pickup visits. The walking defaults (600 m with one bag, 300 m with two
 or more) can be overridden with `max_walk_m`. Use actual supplier distances.
+Write start/end clocks in each item's `time_window` or exact instants in
+`scheduled_start` and `scheduled_end`, not as prefixes in either language's title.
+Keep alternate times and caveats in notes. Never infer a departure for a
+duration-only route or an unscheduled stop.
 Enter booked transport's dated, offset-aware `scheduled_start` and
 `scheduled_end` directly on the leg. Supply dated directional `services`
 (leaves, arrives, service, source) to check a timetable. No inventory inference.

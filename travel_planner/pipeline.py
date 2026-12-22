@@ -76,6 +76,8 @@ PIPELINE_WORKFLOW: str = """Travel planning workflow
    cloud_sea or stars). Compare candidate dates; never move a booking by weather.
    Recheck all actual stops before delivery. Report forecast_gaps and stale data.
    Use individual interests/avoid, not a universal list. Record luggage custody.
+   Write item times as time_window or scheduled_start/end; both titles should
+   describe the activity without a time prefix. Never invent a missing clock.
    Booked transport needs offset-aware scheduled_start/end on the leg itself.
    For field reports use operation=replan, now, place_id, after_id, before_id,
    luggage, explicit skip_ids, modes, buffer_minutes and researched candidates.
