@@ -50,3 +50,12 @@ code {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* Leave space for the mobile day strip, or the edge of the desktop map. */
+.map-place-preview {
+  --preview-top: calc(var(--map-controls-bottom, 7rem) + 0.75rem);
+  top: var(--preview-top);
+  max-height: calc(
+    100dvh - var(--preview-top) - var(--preview-bottom-gap, 7rem)
+  );
+}

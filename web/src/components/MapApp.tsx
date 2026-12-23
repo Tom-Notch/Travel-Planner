@@ -16,9 +16,28 @@ import { ThemeToggle } from "./ThemeToggle";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { browserEnvironment, startLiveUpdates } from "@/lib/live-updates";
+import { cn } from "@/lib/utils";
 import type { MapProvider, MapsKeyResponse } from "@/lib/types";
 import { useTripStore } from "@/stores/trip";
 import { useUIStore } from "@/stores/ui";
+
+// A translated sync message, a second map provider or a route warning can
+// change the stack height without resizing the window. Both preview renderers
+// use its measured bottom edge, relative to the map (not the viewport).
+function trackMapControls(stack: HTMLDivElement | null) {
+  if (!stack?.parentElement) return;
+  const map = stack.parentElement;
+  const measure = () => {
+    map.style.setProperty("--map-controls-bottom", `${stack.offsetHeight}px`);
+  };
+  const observer = new ResizeObserver(measure);
+  measure();
+  observer.observe(stack, { box: "border-box" });
+  return () => {
+    observer.disconnect();
+    map.style.removeProperty("--map-controls-bottom");
+  };
+}
 
 export function MapApp() {
   const { bundle, loading, error, load } = useTripStore();
@@ -165,17 +184,16 @@ export function MapApp() {
       <aside className="hidden overflow-y-auto border-r border-zinc-200 md:block dark:border-zinc-800">
         <DayList trip={bundle.trip} />
       </aside>
-      <main className="relative h-full w-full">
-        {/* Unified control bar — language (left) · map (center) · theme (right).
-            On mobile it sits just below the full-width title bar. */}
+      <main className="@container/map relative h-full w-full min-w-0">
         <div
-          data-testid="map-controls"
-          className="absolute inset-x-0 top-18 z-30 grid grid-cols-3 items-start px-2 md:top-2"
+          ref={trackMapControls}
+          className="pointer-events-none absolute inset-x-0 top-0 z-30 flex flex-col gap-2 px-2 pt-18 md:pt-2"
         >
-          <div className="justify-self-start">
+          <div
+            data-testid="map-controls"
+            className="flex flex-wrap items-center justify-between gap-2 [&_[role=group]]:pointer-events-auto [&_[role=status]]:pointer-events-auto"
+          >
             <LanguageToggle />
-          </div>
-          <div className="justify-self-center">
             {availableProviders.length > 1 && (
               <MapProviderToggle
                 providers={availableProviders}
@@ -183,33 +201,38 @@ export function MapApp() {
                 onSelect={setActiveProvider}
               />
             )}
+            <div
+              className={cn(
+                "flex flex-wrap items-center justify-between gap-2",
+                availableProviders.length > 1 && "@max-lg/map:w-full",
+              )}
+            >
+              <LiveStatusBadge />
+              <ThemeToggle />
+            </div>
           </div>
-          <div className="flex items-center gap-2 justify-self-end">
-            <LiveStatusBadge />
-            {bundle.execution_check?.status === "invalid" && (
-              <span
-                className="hidden text-xs text-red-600 md:inline"
-                role="status"
-                title={bundle.execution_check.issues.join("; ")}
-              >
-                {locale === "zh" ? "行程存在执行冲突" : "Execution conflicts"}
-              </span>
-            )}
-            <ThemeToggle />
-          </div>
+          {bundle.execution_check?.status === "invalid" && (
+            <span
+              className="pointer-events-auto hidden self-end rounded-md bg-white/95 px-2 py-1 text-xs text-red-600 shadow md:inline dark:bg-zinc-900/95 dark:text-red-400"
+              role="status"
+              title={bundle.execution_check.issues.join("; ")}
+            >
+              {locale === "zh" ? "行程存在执行冲突" : "Execution conflicts"}
+            </span>
+          )}
+          {missingRail.length > 0 && ActiveMap && activeApiKey && (
+            <div
+              className="pointer-events-auto max-w-60 self-start rounded-md bg-white/95 px-2 py-1 text-xs shadow dark:bg-zinc-900/95"
+              title={missingRail
+                .map((item) => loc(item.title, item.title_en))
+                .join("\n")}
+            >
+              {locale === "zh"
+                ? `有 ${missingRail.length} 段火車／地鐵缺少軌道路線，地圖未畫線`
+                : `${missingRail.length} rail / metro legs hidden: track geometry unavailable`}
+            </div>
+          )}
         </div>
-        {missingRail.length > 0 && ActiveMap && activeApiKey && (
-          <div
-            className="absolute left-2 top-30 z-20 max-w-60 rounded-md bg-white/95 px-2 py-1 text-xs shadow dark:bg-zinc-900/95 md:top-14"
-            title={missingRail
-              .map((item) => loc(item.title, item.title_en))
-              .join("\n")}
-          >
-            {locale === "zh"
-              ? `有 ${missingRail.length} 段火車／地鐵缺少軌道路線，地圖未畫線`
-              : `${missingRail.length} rail / metro legs hidden: track geometry unavailable`}
-          </div>
-        )}
         {mapsCfg === null ? (
           <div className="h-full flex items-center justify-center text-zinc-500 text-sm">
             {t("state.loadingMap")}

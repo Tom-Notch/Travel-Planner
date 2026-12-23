@@ -96,7 +96,7 @@ export function StreetViewPanel({
   return (
     <aside
       data-testid="place-preview"
-      className="absolute inset-x-3 top-31 z-20 max-h-[calc(100dvh-15rem)] overflow-y-auto rounded-md border border-zinc-200 bg-white shadow-xl md:inset-x-auto md:right-4 md:top-16 md:max-h-[calc(100dvh-5rem)] md:w-[min(24rem,calc(100%-2rem))] dark:border-zinc-800 dark:bg-zinc-950"
+      className="map-place-preview absolute inset-x-3 z-20 overflow-y-auto rounded-md border border-zinc-200 bg-white shadow-xl md:inset-x-auto md:right-4 md:[--preview-bottom-gap:1rem] md:w-[min(24rem,calc(100%-2rem))] dark:border-zinc-800 dark:bg-zinc-950"
     >
       {/* Tab bar */}
       <div className="sticky top-0 z-10 bg-white dark:bg-zinc-950 flex items-center border-b border-zinc-200 dark:border-zinc-800 pl-1 pr-2">
