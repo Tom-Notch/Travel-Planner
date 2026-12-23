@@ -16,6 +16,7 @@ from __future__ import annotations
 import math
 from datetime import datetime, time, timedelta
 from typing import Protocol
+from zoneinfo import ZoneInfo
 
 from travel_planner.models import Day, GapWarning, Item, ItemType, Leg, Place, Trip
 
@@ -94,13 +95,19 @@ def compute_legs_for_day(
 def compute_gaps_for_day(day: Day) -> list[GapWarning]:
     """Find gaps > 60min and overlaps between TimeWindow-bearing items."""
     out: list[GapWarning] = []
-    timed = [i for i in day.items if i.time_window is not None and i.time_window.start is not None]
+    # Keep the original plan for history, not as future conflicts after an early arrival.
+    index: int = next((n + 1 for n, i in enumerate(day.items) if i.id == day.completed_through), 0)
+    timed: list[Item] = [i for i in day.items[index:] if i.time_window and i.time_window.start]
 
-    def _start_key(it: Item) -> time:
+    zone: ZoneInfo = ZoneInfo(day.primary_timezone)
+
+    def _start_key(it: Item) -> float:
         # Narrowed by the filter above; assert for mypy.
         assert it.time_window is not None
         assert it.time_window.start is not None
-        return it.time_window.start
+        if it.scheduled_start and it.scheduled_start.tzinfo:
+            return it.scheduled_start.timestamp()
+        return datetime.combine(day.date, it.time_window.start, zone).timestamp()
 
     timed.sort(key=_start_key)
 
@@ -109,9 +116,10 @@ def compute_gaps_for_day(day: Day) -> list[GapWarning]:
         next_start = _start_of(nxt)
         if prev_end is None or next_start is None:
             continue
-        prev_dt = datetime.combine(day.date, prev_end)
-        next_dt = datetime.combine(day.date, next_start)
-        delta = (next_dt - prev_dt).total_seconds()
+        prev_dt: datetime = prev.scheduled_end or datetime.combine(day.date, prev_end, zone)
+        if prev_dt.tzinfo is None:
+            prev_dt = prev_dt.replace(tzinfo=zone)
+        delta = _start_key(nxt) - prev_dt.timestamp()
         if delta < 0:
             out.append(
                 GapWarning(

@@ -19,6 +19,7 @@ from travel_planner.planning_models import (
     DayBoundary,
     ExecutionCheck,
     ExecutionRecord,
+    Luggage,
     RouteEvidence,
     ScheduledAction,
     VisitCandidate,
@@ -38,10 +39,12 @@ def render_schedule(record: ExecutionRecord) -> list[Day]:
     candidates = {candidate.id: candidate for candidate in record.problem.candidates}
     boundaries = {day.date: day for day in record.problem.days}
     days: list[Day] = []
+    bags: Luggage | None = None
     for scheduled in record.schedule:
         boundary: DayBoundary = boundaries[scheduled.date]
         zone: ZoneInfo = ZoneInfo(boundary.timezone)
         items: list[Item] = []
+        bags = boundary.luggage or bags
         for action in scheduled.actions:
             candidate: VisitCandidate | None = candidates.get(action.candidate_id or "")
             route: RouteEvidence | None = record.routes.get(action.route_id or "")
@@ -54,9 +57,12 @@ def render_schedule(record: ExecutionRecord) -> list[Day]:
                 if action.kind == "visit"
                 else ItemType.FREE_TIME
             )
+            if candidate and candidate.luggage_after:
+                bags = candidate.luggage_after
             items.append(
                 Item(
                     id=action.id,
+                    luggage=bags,
                     type=kind,
                     title=candidate.title if candidate else "Travel" if route else "Wait / rest",
                     place_id=action.to_place_id,
@@ -147,6 +153,7 @@ def check_execution(trip: Trip) -> ExecutionCheck:
         issues.append("fixed costs omit recorded reservation prices")
     vehicle: str | None = record.problem.days[0].vehicle_place_id
     previous_end: str | None = None
+    custody: Luggage | None = None
     for scheduled in record.schedule:
         boundary: DayBoundary | None = boundaries.get(scheduled.date)
         if boundary is None:
@@ -156,6 +163,9 @@ def check_execution(trip: Trip) -> ExecutionCheck:
         if boundary.vehicle_place_id is not None and boundary.vehicle_place_id != vehicle:
             issues.append(f"day {scheduled.date}: parked vehicle teleports overnight")
         position: str = boundary.start_place_id
+        if boundary.luggage and custody and not custody.can_change(boundary.luggage, position):
+            issues.append(f"day {scheduled.date}: collect stored luggage before moving it")
+        custody = boundary.luggage or custody
         clock: float = boundary.start.timestamp()
         meal_slots: set[str] = set()
         actual_day: Day | None = actual.get(scheduled.date)
@@ -179,6 +189,22 @@ def check_execution(trip: Trip) -> ExecutionCheck:
                 issues.append(f"{label}: missing itinerary item")
             else:
                 _check_item(item, action, boundary, record, issues, max(1, len(trip.people)))
+                visit: VisitCandidate | None = candidates.get(action.candidate_id or "")
+                if visit and not visit.bags_allowed and custody and custody.carried:
+                    issues.append(f"{label}: store luggage first")
+                if visit and visit.luggage_after:
+                    if not (custody or Luggage(pieces=0)).can_change(visit.luggage_after, position):
+                        issues.append(f"{label}: impossible change of luggage custody")
+                    custody = visit.luggage_after
+                if custody and item.luggage != custody:
+                    issues.append(f"{label}: luggage differs from execution contract")
+                if (
+                    custody
+                    and custody.walk_limit is not None
+                    and item.mode == "walking"
+                    and (item.distance_meters is None or item.distance_meters > custody.walk_limit)
+                ):
+                    issues.append(f"{label}: walking exceeds luggage limit")
             if action.kind == "travel":
                 route: RouteEvidence | None = record.routes.get(action.route_id or "")
                 if route is None:

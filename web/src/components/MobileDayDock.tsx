@@ -2,6 +2,8 @@ import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
+import { timeForRow } from "@/lib/item-time";
+import { DayBrief } from "./DayBrief";
 import { ItineraryItem } from "./ItineraryItem";
 import { useI18n } from "@/lib/i18n";
 import { lodgingForNight } from "@/lib/lodging";
@@ -120,6 +122,9 @@ export function MobileDayDock({ trip, className }: Props) {
                 </button>
               </div>
             </div>
+            <div className="max-h-[27dvh] overflow-y-auto bg-white dark:bg-zinc-900">
+              <DayBrief day={expandedDay} places={trip.places} />
+            </div>
             {/* Horizontal item scroller */}
             <div
               className="mobile-scrollbar-none flex snap-x snap-mandatory gap-2 overflow-x-auto overscroll-x-contain rounded-b-lg border bg-white/95 p-2 shadow-lg backdrop-blur dark:border-zinc-800 dark:bg-zinc-900/95"
@@ -146,6 +151,7 @@ export function MobileDayDock({ trip, className }: Props) {
                       >
                         <ItineraryItem
                           item={item}
+                          time={timeForRow(expandedDay, i, trip.places)}
                           place={
                             item.place_id
                               ? trip.places[item.place_id]

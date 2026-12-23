@@ -46,6 +46,8 @@ export interface Person {
   id: string;
   name: string;
   age?: number | null;
+  interests?: string[];
+  avoid?: string[];
   role: "leader" | "traveler";
   preferences: Record<string, unknown>;
 }
@@ -110,6 +112,14 @@ export interface Item {
   mode?: TransitMode | null;
   polyline?: string | null;
   waypoints?: [number, number][];
+  scheduled_start?: string | null;
+  scheduled_end?: string | null;
+  done?: boolean;
+  luggage?: {
+    pieces: number;
+    stored_at?: string | null;
+    max_walk_m?: number | null;
+  } | null;
   time_window?: TimeWindow | null;
   dep_timezone?: string | null;
   arr_timezone?: string | null;
@@ -128,6 +138,23 @@ export interface Item {
 }
 
 export interface Day {
+  forecasts?: {
+    place_id: string;
+    local_date: string;
+    checked_at: string;
+    low_c: number;
+    high_c: number;
+    rain_pct: number;
+    wind_kmh: number;
+    wear: string;
+    wear_en: string;
+    source: string;
+  }[];
+  weather_missing?: string[];
+  observed_at?: string | null;
+  completed_through?: string | null;
+  changes?: string[];
+  changes_en?: string[];
   date: string; // "YYYY-MM-DD"
   title?: string | null;
   title_en?: string | null;

@@ -41,6 +41,8 @@ from travel_planner.models import (
     TripMetadata,
 )
 from travel_planner.storage import load_trip
+from travel_planner.tickets import luggage_issues, ticket_issues
+from travel_planner.weather import day_weather, stops
 
 _ID: re.Pattern[str] = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,95}\Z")
 _TELEPORT: frozenset[TransitMode] = frozenset(
@@ -95,6 +97,7 @@ class ValidationReport(BaseModel):
     structure_valid: bool
     render_ready: bool
     structural_issues: list[str]
+    forecast_gaps: list[str] = Field(default_factory=list)
     readiness_issues: list[str]
     execution_status: Literal["not_configured", "feasible", "invalid"] = "not_configured"
     scope: str = "offline structure and route geometry; not live availability or feasibility"
@@ -658,7 +661,13 @@ def validate_draft(draft: DraftTrip) -> ValidationReport:
         _timezone_issue(day.primary_timezone, f"day {day.date}", issues)
         if day.connections:
             issues.append(f"day {day.date}: connections are derived; use route_cache instead")
+        if bool(day.completed_through) != bool(day.observed_at) or (
+            day.completed_through and not any(it.id == day.completed_through for it in day.items)
+        ):
+            issues.append(f"day {day.date}: invalid progress anchor")
+        readiness.extend(luggage_issues(day, set(draft.places)))
         for item in day.items:
+            readiness.extend(ticket_issues(day, item))
             label: str = f"item {item.id}"
             if item.reservation_id is not None:
                 reservation = reservations_by_id.get(item.reservation_id)
@@ -695,6 +704,11 @@ def validate_draft(draft: DraftTrip) -> ValidationReport:
                     issues.append(f"{label}: duration_minutes must be positive")
                 if (
                     item.type != ItemType.FLIGHT
+                    and not (
+                        item.type == ItemType.TRANSIT
+                        and item.scheduled_start
+                        and item.scheduled_end
+                    )
                     and window.start is not None
                     and window.end is not None
                     and window.start.tzinfo is None
@@ -767,10 +781,20 @@ def validate_draft(draft: DraftTrip) -> ValidationReport:
         )
         if reason:
             readiness.append(f"connection {connection.key}: {reason}")
+    gaps: list[str] = []
+    if not issues:
+        for day in draft.days:
+            covered: set[tuple[str, date]] = {
+                (f.place_id, f.local_date) for f in day_weather(day, draft)
+            }
+            gaps.extend(
+                f"{local} {pid}" for pid, local in stops(day, draft) if (pid, local) not in covered
+            )
     execution = check_execution(draft)
     if execution.status == "invalid":
         readiness.extend(f"execution: {issue}" for issue in execution.issues)
     return ValidationReport(
+        forecast_gaps=gaps,
         structure_valid=not issues,
         render_ready=not issues and not readiness,
         structural_issues=issues,

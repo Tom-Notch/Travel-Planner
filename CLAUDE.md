@@ -5,6 +5,46 @@ this repo. **This file IS the canonical source of agent guidance** — the
 optional `.claude/skills/travel-planner/SKILL.md` is gitignored per-machine
 state and (if it exists) just points back here.
 
+## Field planning defaults
+
+Before **every trip**, establish dated day shells, confirmed pins and individual
+travelers. Run `plan_orchestrate` with `problem.operation=weather` and candidate
+`targets` (place_id, dates, optional goal: sunrise, cloud_sea, stars). Check
+hourly comparisons before choosing dates. A cloud-layer proxy is not a promise
+of a view. Review official closures and local warnings separately. With network
+disabled, missing coordinates or dates beyond 16 days, flag pending locations;
+never substitute seasonal averages as forecasts. Refresh all scheduled stops
+before delivery and check `plan_validate.forecast_gaps`. Compare city and
+mountain clothing, rain and wind, not just a trip-wide average.
+
+Use each person's opt-in `interests` and `avoid` tags, never a universal interest
+profile. Record `luggage` at the day start, and `luggage_after` for real drop-off
+and pickup visits. The walking defaults (600 m with one bag, 300 m with two
+or more) can be overridden with `max_walk_m`. Use actual supplier distances.
+Write start/end clocks in each item's `time_window` or exact instants in
+`scheduled_start` and `scheduled_end`, not as prefixes in either language's title.
+Keep alternate times and caveats in notes. Never infer a departure for a
+duration-only route or an unscheduled stop.
+Enter booked transport's dated, offset-aware `scheduled_start` and
+`scheduled_end` directly on the leg. Supply dated directional `services`
+(leaves, arrives, service, source) to check a timetable. No inventory inference.
+
+For an on-trip report use `plan_get` first and confirm the exact pin. Use
+`plan_orchestrate` with `problem.operation=replan`, aware `now`, `place_id`,
+`after_id` (completed through), `before_id` (next preserved timed commitment),
+`buffer_minutes`, actual `luggage`, permitted `modes`, participating `travelers`,
+and `skip_ids` for any dispensable visits. Supply researched nearby candidates
+with absolute opening windows and duration, including their weather targets
+in preflight. One visit per alternative, or omit candidates to reconnect
+directly. Confirmed bookings, completed rows and fixed items are protected.
+Review `changes`, `issues`, `available_minutes` and `spare_minutes`. Use `choose`
+to preview a specific candidate. Only `plan_activate` with the returned
+`change_id=run_id` and original revision commits the chosen preview and
+regenerates the live view and both PDF locales. Check both states. Save
+`undo_id` and the returned revision to reverse that change via the same call.
+Never force a stale change through. The synthetic six-day replay lives in
+`tests/unit/test_taiwan_replay.py` and browser checks in `web/tests/e2e/on-trip.spec.ts`.
+
 ## MCP-first workflow
 
 For new executable itineraries, prefer `plan_orchestrate` with researched typed

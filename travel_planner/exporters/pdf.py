@@ -34,6 +34,7 @@ from travel_planner.street_view import (
     LocationPreviewResolver,
     forget_preview_cache,
 )
+from travel_planner.weather import day_weather, stops
 
 DAY_COLORS = [
     "#2563eb",
@@ -731,6 +732,15 @@ def _build_html_context(
                 "title": day.title,
                 "base": day.base,
                 "notes": day.notes,
+                "forecasts": day_weather(day, trip),
+                "pending": [
+                    pid
+                    for pid, d in stops(day, trip)
+                    if not any(
+                        f.place_id == pid and f.local_date == d for f in day_weather(day, trip)
+                    )
+                ],
+                "changes": day.changes_en if locale == "en" and day.changes_en else day.changes,
                 "map_image": map_lookup.get(day_id),
                 "entries": [_item_context(item, trip.places, locale) for item in day.items],
                 "poi_images": _poi_image_context(
@@ -785,6 +795,12 @@ def _item_context(item: Item, places: dict[str, Place], locale: PdfLocale = "en"
     place = places.get(item.place_id) if item.place_id else None
     start = _format_time(item.time_window.start) if item.time_window else ""
     end = _format_time(item.time_window.end) if item.time_window else ""
+    if (
+        item.scheduled_start
+        and item.scheduled_end
+        and item.scheduled_start.date() != item.scheduled_end.date()
+    ):
+        end += f" ({item.scheduled_end:%m-%d})"
     route = ""
     if item.type in (ItemType.TRANSIT, ItemType.FLIGHT):
         start_place = places.get(item.from_place_id or "")
@@ -793,6 +809,7 @@ def _item_context(item: Item, places: dict[str, Place], locale: PdfLocale = "en"
     return {
         "id": item.id,
         "type": item.type.value,
+        "luggage": item.luggage,
         "type_label": label(item.type.value, locale)
         if locale == "zh"
         else item.type.value.replace("_", " ").title(),
@@ -1438,6 +1455,25 @@ _HTML_TEMPLATE = """<!doctype html>
       <div class="label">{{ day.heading }}</div>
       <h2>{{ day.title or tr("Day") }}</h2>
       {% if day.base %}<div class="muted">{{ tr('Base') }}: {{ day.base }}</div>{% endif %}
+      {% for f in day.forecasts %}
+        <div class="item" style="display:block;break-inside:avoid">
+          <strong>{{ trip.places[f.place_id].name }} · {{ f.low_c }}–{{ f.high_c }} °C</strong>
+          · {{ '降水' if locale=='zh' else 'Precip.' }} {{ f.rain_pct }}% · {{ f.wind_kmh }} km/h
+          <br>{{ f.wear if locale=='zh' else f.wear_en }}
+          <div class="muted">{{ f.local_date }} · {{ f.source }} ·
+            {{ f.checked_at.isoformat(timespec='minutes') }}</div>
+        </div>
+      {% endfor %}
+      {% if day.pending %}<div class="muted">
+        {{ '天气待查' if locale=='zh' else 'Forecast pending' }}:
+        {% for pid in day.pending %}
+          {{ trip.places[pid].name }}{{ ' · ' if not loop.last }}
+        {% endfor %}
+      </div>{% endif %}
+      {% if day.changes %}
+        <h3>{{ '本次调整' if locale=='zh' else 'What changed' }}</h3>
+        {% for change in day.changes %}<div class="muted">{{ change }}</div>{% endfor %}
+      {% endif %}
       {% if day.map_image %}
         <img class="map-image" src="{{ day.map_image }}"
           data-route-fallback="{{ day.map_fallback or '' }}"
@@ -1481,6 +1517,13 @@ _HTML_TEMPLATE = """<!doctype html>
               {% if item.place %} - {{ item.place.name }}{% endif %}
               {% if item.route %} - {{ item.route }}{% endif %}
             </div>
+            {% if item.luggage %}
+              <div class="muted">
+                {{ '行李' if locale=='zh' else 'Luggage' }} × {{ item.luggage.pieces }}
+              {% if item.luggage.stored_at %} ·
+                {{ '寄存' if locale=='zh' else 'Stored at' }}
+              {{ trip.places[item.luggage.stored_at].name }}{% endif %}</div>
+            {% endif %}
             {% if item.carrier or item.vehicle_id %}
               <div class="muted">{{ item.carrier or "" }} {{ item.vehicle_id or "" }}</div>
             {% endif %}

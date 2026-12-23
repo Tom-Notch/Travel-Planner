@@ -74,6 +74,7 @@ from travel_planner.time_engine import (
     all_gaps,
     all_legs,
 )
+from travel_planner.weather import show_weather
 from travel_planner.web_pdf import router as pdf_router
 
 # Tolerance (degrees) for verifying that cached waypoints[0]/[-1] still match
@@ -325,7 +326,7 @@ def get_trip(request: Request) -> JSONResponse:
     legs = all_legs(trip)
     gaps = all_gaps(trip)
     payload: dict[str, object] = {
-        "trip": trip.model_dump(mode="json"),
+        "trip": show_weather(trip),
         "legs": {k: [leg.model_dump(mode="json") for leg in v] for k, v in legs.items()},
         "gaps": [g.model_dump(mode="json") for g in gaps],
         "execution_check": check_execution(trip).model_dump(mode="json"),
@@ -457,7 +458,7 @@ def get_day(day_date: str) -> dict[str, object]:
     from travel_planner.time_engine import compute_gaps_for_day, recorded_legs_for_day
 
     return {
-        "day": day.model_dump(mode="json"),
+        "day": show_weather(trip)["days"][trip.days.index(day)],
         "legs": [leg.model_dump(mode="json") for leg in recorded_legs_for_day(day)],
         "gaps": [g.model_dump(mode="json") for g in compute_gaps_for_day(day)],
         "places": {

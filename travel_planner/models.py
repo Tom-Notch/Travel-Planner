@@ -10,9 +10,10 @@ from datetime import date, datetime, time
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, ValidationInfo, model_validator
+from pydantic import AwareDatetime, BaseModel, Field, ValidationInfo, model_validator
 
 from travel_planner.planning_models import ExecutionRecord
+from travel_planner.planning_models import Luggage as Luggage
 
 
 class ItemType(StrEnum):
@@ -58,10 +59,41 @@ class ReservationType(StrEnum):
     OTHER = "other"
 
 
+class StopForecast(BaseModel):
+    """Store a dated point forecast with provenance and localized guidance."""
+
+    place_id: str
+    local_date: date
+    latitude: float
+    longitude: float
+    timezone: str
+    checked_at: AwareDatetime
+    source: str = "Open-Meteo"
+    low_c: float
+    high_c: float
+    rain_pct: int = Field(ge=0, le=100)
+    wind_kmh: float
+    wear: str
+    wear_en: str
+    # Lower is better. Missing hourly data must not count as a clear sky.
+    penalties: dict[str, float] = Field(default_factory=dict)
+
+
+class Departure(BaseModel):
+    """One directional dated service from the attached leg's endpoints."""
+
+    leaves: AwareDatetime
+    arrives: AwareDatetime
+    service: str
+    source: str = Field(min_length=1)
+
+
 class Person(BaseModel):
     id: str
     name: str
     age: int | None = None
+    interests: list[str] = Field(default_factory=list)
+    avoid: list[str] = Field(default_factory=list)
     role: Literal["leader", "traveler"] = "traveler"
     preferences: dict[str, Any] = Field(default_factory=dict)
 
@@ -135,6 +167,32 @@ class Item(BaseModel):
     scheduled_start: datetime | None = None
     scheduled_end: datetime | None = None
     route_evidence_id: str | None = None
+    services: list[Departure] = Field(default_factory=list)
+    done: bool = False
+    luggage: Luggage | None = None
+
+    @model_validator(mode="after")
+    def _transport_clock(self) -> Item:
+        """Project ticket-local instants onto the legacy clock view, never parse titles."""
+        if self.type not in (ItemType.TRANSIT, ItemType.FLIGHT):
+            return self
+        start: datetime | None = self.scheduled_start
+        end: datetime | None = self.scheduled_end
+        if start and end and start.tzinfo and end.tzinfo and self.time_window is None:
+            self.time_window = TimeWindow(start=start.time(), end=end.time())
+        if (
+            start
+            and end
+            and start.tzinfo
+            and end.tzinfo
+            and (
+                self.type == ItemType.FLIGHT or self.mode in (TransitMode.TRAIN, TransitMode.FLIGHT)
+            )
+            and self.duration_seconds is None
+            and end.timestamp() > start.timestamp()
+        ):
+            self.duration_seconds = int(end.timestamp() - start.timestamp())
+        return self
 
     # Carrier / flight number / line / etc. — free-form per mode.
     carrier: str | None = None  # "United Airlines", "Uber", "Bus #20"
@@ -209,6 +267,11 @@ class Day(BaseModel):
     base_en: str | None = None
     primary_timezone: str = "Pacific/Honolulu"  # the day's dominant TZ
     pacing: DayPacing | None = None  # None = inherit trip default
+    forecasts: list[StopForecast] = Field(default_factory=list)
+    completed_through: str | None = None
+    observed_at: AwareDatetime | None = None
+    changes: list[str] = Field(default_factory=list)
+    changes_en: list[str] = Field(default_factory=list)
     items: list[Item] = Field(default_factory=list)
     # Synthetic driving legs auto-generated between consecutive stops that no
     # explicit transit item bridges. Populated at load time from the route

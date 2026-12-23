@@ -1,5 +1,7 @@
 import { motion, AnimatePresence } from "framer-motion";
 
+import { timeForRow } from "@/lib/item-time";
+import { DayBrief } from "./DayBrief";
 import { ItineraryItem } from "./ItineraryItem";
 import { useI18n } from "@/lib/i18n";
 import type { Base, Day, Item, Place } from "@/lib/types";
@@ -169,6 +171,7 @@ export function DayCard({ day, index, places, lodging = null }: Props) {
             className="overflow-hidden"
           >
             <div className="px-2 pb-2 space-y-0.5">
+              <DayBrief day={day} places={places} />
               {day.items.length === 0 ? (
                 <div className="text-xs text-zinc-400 px-2 py-3 italic">
                   {t("day.noItems")}
@@ -184,32 +187,27 @@ export function DayCard({ day, index, places, lodging = null }: Props) {
                     if (isStop) stopSeq += 1;
                     const seq = isStop ? stopSeq : undefined;
                     return (
-                      <motion.div
+                      <ItineraryItem
                         key={item.id}
-                        initial={{ opacity: 0, x: -8 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        transition={{ delay: i * 0.04, duration: 0.18 }}
-                      >
-                        <ItineraryItem
-                          item={item}
-                          place={
-                            item.place_id ? places[item.place_id] : undefined
-                          }
-                          fromPlace={
-                            item.from_place_id
-                              ? places[item.from_place_id]
-                              : undefined
-                          }
-                          toPlace={
-                            item.to_place_id
-                              ? places[item.to_place_id]
-                              : undefined
-                          }
-                          index={i}
-                          seq={seq}
-                          dayColor={color}
-                        />
-                      </motion.div>
+                        item={item}
+                        time={timeForRow(day, i, places)}
+                        place={
+                          item.place_id ? places[item.place_id] : undefined
+                        }
+                        fromPlace={
+                          item.from_place_id
+                            ? places[item.from_place_id]
+                            : undefined
+                        }
+                        toPlace={
+                          item.to_place_id
+                            ? places[item.to_place_id]
+                            : undefined
+                        }
+                        index={i}
+                        seq={seq}
+                        dayColor={color}
+                      />
                     );
                   });
                 })()
