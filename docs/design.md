@@ -1,18 +1,15 @@
 # Travel-Planner — design notes
 
-## One-liner
+## How the itinerary and map work together
 
-A locally-run, agent-orchestrated trip planner. **Day-driven left panel +
-Google Map right panel.** No collaboration, no sync, no cloud — but tightly
-agent-editable from Claude Code / Codex / Cursor.
+Select a day to see its timeline and route together. On desktop, the
+timeline sits beside the map so you can check the order of stops and the
+time between them without switching views. On mobile, the day panel
+keeps the itinerary within reach while you explore the map.
 
-## Why this exists
-
-Wanderlog is great UX but cloud-locked, mobile-first, and not editable from
-an agent. Notion + Google My Maps is too DIY. This sits between: keeps a
-clean structured trip data tree on disk (markdown + YAML), renders a
-familiar Wanderlog-style UI, and lets the agent insert / edit / what-if
-items via natural language.
+Travel Planner stores each trip locally as YAML and JSON. You can ask an
+agent to move a stop or try a different route, then compare the revised
+plan with a saved snapshot.
 
 ## Data shape
 
@@ -77,15 +74,15 @@ stays local. `trip.example.yaml` is only a tracked schema/sample seed; the real
 
 ## Design choices we deliberately picked
 
-| Choice          | What we picked                                        | Why                                                      |
-| --------------- | ----------------------------------------------------- | -------------------------------------------------------- |
-| Source of truth | YAML+JSON on disk                                     | Versionable, human-editable, agent-editable              |
-| Hierarchy       | Trip → Day → Item                                     | Matches Wanderlog mental model                           |
-| Time engine     | Pure-Python, haversine fallback, Distance Matrix swap | Unit-testable in isolation; degrades gracefully          |
-| Map             | Google Maps JS SDK                                    | Parity with Wanderlog; Street View; user already has key |
-| Snapshots       | Per-named directory under `plans/snapshots/`          | Cheap branching; one-line CLI to switch / diff           |
-| Multi-trip      | One repo per trip (clone the codebase)                | Keeps gitignored cache simple                            |
-| UI state        | Zustand for client, no server-side React              | Local app — server is dumb JSON pipe                     |
+| Choice          | What we picked                                        | Why                                             |
+| --------------- | ----------------------------------------------------- | ----------------------------------------------- |
+| Source of truth | YAML+JSON on disk                                     | Versionable, human-editable, agent-editable     |
+| Hierarchy       | Trip → Day → Item                                     | Groups stops and travel legs by day             |
+| Time engine     | Pure-Python, haversine fallback, Distance Matrix swap | Unit-testable in isolation; degrades gracefully |
+| Map             | Google Maps or Amap                                   | Shows stops and routes for the selected day     |
+| Snapshots       | Per-named directory under `plans/snapshots/`          | Cheap branching; one-line CLI to switch / diff  |
+| Multi-trip      | One repo per trip (clone the codebase)                | Keeps gitignored cache simple                   |
+| UI state        | Zustand for client, no server-side React              | Local app — server is dumb JSON pipe            |
 
 ## Things deliberately out of scope (v1)
 

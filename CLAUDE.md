@@ -267,6 +267,3 @@ In `.claude/settings.json`:
 - Not collaborative — single user. If you need to share, export the static
   build folder or PDF.
 - Not deployed — the web UI is local-only. Never deploy to a public URL.
-- Not a Wanderlog clone — Wanderlog is great at what it does. This trades
-  Wanderlog's mobile / sync / collaboration for agent-editability + git
-  versioning of source code.
