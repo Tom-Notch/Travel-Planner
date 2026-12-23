@@ -72,10 +72,10 @@ describe("rail route fallback", () => {
           [3, 4],
         ],
       } as Item;
-      const places = { a: { lat: 1, lng: 2 }, b: { lat: 3, lng: 4 } } as Record<
-        string,
-        Place
-      >;
+      const places = {
+        a: { id: "a", name: "Station A", lat: 1, lng: 2 },
+        b: { id: "b", name: "Station B", lat: 3, lng: 4 },
+      } satisfies Record<string, Place>;
       expect(transitPath(item, places).path).toEqual([]);
       expect(
         transitPath(
