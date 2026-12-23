@@ -31,7 +31,12 @@
 </p>
 
 <p align="center">
-  <a href="docs/images/planner-desktop.webp">Desktop</a> · <a href="docs/images/planner-mobile.webp">Mobile</a> · <a href="#pdf-guidebooks">PDF preview</a><br>
+  <a href="docs/images/pdf-overview.webp"><img src="docs/images/pdf-overview.webp" width="48%" alt="Page 1 of the exported A4 guide: San Francisco and Marin route overview"></a>
+  <a href="docs/images/pdf-itinerary.webp"><img src="docs/images/pdf-itinerary.webp" width="48%" alt="Page 4 of the same guide: the Golden Gate route with stop times and driving legs"></a>
+</p>
+
+<p align="center">
+  <a href="docs/images/planner-desktop.webp">Desktop</a> · <a href="docs/images/planner-mobile.webp">Mobile</a> · <a href="#pdf-guidebooks">PDF guidebook</a> (pages 1 and 4)<br>
   <sub>Sample itinerary · Map data ©2026 Google · Routes: <a href="https://project-osrm.org/">OSRM</a> / <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a></sub>
 </p>
 
@@ -270,13 +275,6 @@ This keeps what-if planning cheap: branch a plan, try a rearrangement, compare
 it with the original, and switch back without losing either version.
 
 ## PDF guidebooks
-
-<p align="center">
-  <a href="docs/images/pdf-overview.webp"><img src="docs/images/pdf-overview.webp" width="48%" alt="Page 1 of the exported A4 guide: San Francisco and Marin route overview"></a>
-  <a href="docs/images/pdf-itinerary.webp"><img src="docs/images/pdf-itinerary.webp" width="48%" alt="Page 4 of the same guide: the Golden Gate route with stop times and driving legs"></a>
-</p>
-
-<p align="center"><sub>Pages 1 and 4 of the same sample PDF · Map data ©2026 Google · Routes: <a href="https://project-osrm.org/">OSRM</a> / <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a></sub></p>
 
 Create a shareable PDF with reservation summaries, budget, full itinerary text,
 route screenshots, and optional Street View POI thumbnails:
