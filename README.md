@@ -1,21 +1,22 @@
-<p align="center">
-  <img src="web/public/favicon.svg" width="96" height="96" alt="Travel-Planner logo">
-</p>
-
 <h1 align="center">Travel-Planner</h1>
 
 <p align="center">
-  A local-first, agent-editable trip planner with a day-driven itinerary,
-  Google Maps routing, snapshots, and PDF guidebook export.
+  <a href="docs/images/planner-desktop.webp"><img src="docs/images/planner-desktop.webp" width="75%" alt="Desktop: a day-by-day itinerary beside a map of six stops from San Francisco to Sausalito"></a>
+  <a href="docs/images/planner-mobile.webp"><img src="docs/images/planner-mobile.webp" width="22.6%" alt="Mobile: the same Golden Gate drive in dark mode, with a stop card and the day selector below the map"></a>
+</p>
+
+<p align="center">
+  <strong>Plan a trip on your laptop. Follow the same itinerary on your phone.</strong><br>
+  <a href="docs/images/planner-desktop.webp">Desktop</a> · <a href="docs/images/planner-mobile.webp">Mobile</a> · Sample itinerary · Map data ©2026 Google · Routes: <a href="https://project-osrm.org/">OSRM</a> / <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>
 </p>
 
 <p align="center">
   <a href="https://github.com/Tom-Notch/Travel-Planner/actions/workflows/ci.yml"><img src="https://github.com/Tom-Notch/Travel-Planner/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/Tom-Notch/Travel-Planner/actions/workflows/pre-commit.yml"><img src="https://github.com/Tom-Notch/Travel-Planner/actions/workflows/pre-commit.yml/badge.svg" alt="pre-commit"></a>
   <a href="https://github.com/Tom-Notch/Travel-Planner/actions/workflows/gitleaks.yml"><img src="https://github.com/Tom-Notch/Travel-Planner/actions/workflows/gitleaks.yml/badge.svg" alt="gitleaks"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT license"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-blue.svg" alt="GPL-3.0-only license"></a>
   <img src="https://img.shields.io/badge/python-3.12-blue.svg" alt="Python 3.12">
-  <img src="https://img.shields.io/badge/node-%3E%3D22.12-339933.svg" alt="Node >=22.12">
+  <img src="https://img.shields.io/badge/node-%3E%3D22.12-339933.svg" alt="Node 22.12 or newer">
 </p>
 
 <p align="center">
@@ -26,11 +27,10 @@
   <a href="#development">Development</a>
 </p>
 
-Travel-Planner is a locally run trip planning app. It keeps source code in git
-and real trip data in a private local cache, then renders a two-pane UI:
-itinerary days on the left, the map and routes on the right. Agents can edit
-the structured trip files, recompute timing, create what-if snapshots, and
-export a shareable PDF guidebook.
+Travel-Planner keeps your itinerary in local files. Select a day to see
+stops, travel times and the route together. On a phone, swipe through stop
+cards without leaving the map. You can also ask an agent to revise part of
+the plan, compare snapshots or export a bilingual PDF guide.
 
 ## Quickstart
 
@@ -319,3 +319,9 @@ frontend, pre-commit, and secret scanning.
 - [Design notes](docs/design.md)
 - [Recommended hooks](docs/recommended-hooks.md)
 - [Frontend README](web/README.md)
+
+## License
+
+Copyright © 2026 Mukai Yu. Travel-Planner is licensed under the
+[GNU General Public License, version 3 only](LICENSE) (`GPL-3.0-only`).
+Third-party software and map data remain subject to their own licenses and terms.
