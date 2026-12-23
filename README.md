@@ -1,13 +1,12 @@
+<p align="center">
+  <img src="web/public/favicon.svg" width="96" height="96" alt="Travel-Planner logo">
+</p>
+
 <h1 align="center">Travel-Planner</h1>
 
 <p align="center">
-  <a href="docs/images/planner-desktop.webp"><img src="docs/images/planner-desktop.webp" width="75%" alt="Desktop: a day-by-day itinerary beside a map of six stops from San Francisco to Sausalito"></a>
-  <a href="docs/images/planner-mobile.webp"><img src="docs/images/planner-mobile.webp" width="22.6%" alt="Mobile: the same Golden Gate drive in dark mode, with a stop card and the day selector below the map"></a>
-</p>
-
-<p align="center">
-  <strong>Plan a trip on your laptop. Follow the same itinerary on your phone.</strong><br>
-  <a href="docs/images/planner-desktop.webp">Desktop</a> · <a href="docs/images/planner-mobile.webp">Mobile</a> · Sample itinerary · Map data ©2026 Google · Routes: <a href="https://project-osrm.org/">OSRM</a> / <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>
+  A local-first, agent-editable trip planner with a day-driven itinerary,
+  Google Maps routing, snapshots, and PDF guidebook export.
 </p>
 
 <p align="center">
@@ -16,7 +15,7 @@
   <a href="https://github.com/Tom-Notch/Travel-Planner/actions/workflows/gitleaks.yml"><img src="https://github.com/Tom-Notch/Travel-Planner/actions/workflows/gitleaks.yml/badge.svg" alt="gitleaks"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-blue.svg" alt="GPL-3.0-only license"></a>
   <img src="https://img.shields.io/badge/python-3.12-blue.svg" alt="Python 3.12">
-  <img src="https://img.shields.io/badge/node-%3E%3D22.12-339933.svg" alt="Node 22.12 or newer">
+  <img src="https://img.shields.io/badge/node-%3E%3D22.12-339933.svg" alt="Node >=22.12">
 </p>
 
 <p align="center">
@@ -27,10 +26,20 @@
   <a href="#development">Development</a>
 </p>
 
-Travel-Planner keeps your itinerary in local files. Select a day to see
-stops, travel times and the route together. On a phone, swipe through stop
-cards without leaving the map. You can also ask an agent to revise part of
-the plan, compare snapshots or export a bilingual PDF guide.
+<p align="center">
+  <a href="docs/images/planner-preview.webp"><img src="docs/images/planner-preview.webp" width="100%" alt="San Francisco and Marin in Travel-Planner: a laptop with the itinerary and route, and a phone with the same day in dark mode"></a>
+</p>
+
+<p align="center">
+  <a href="docs/images/planner-desktop.webp">Desktop</a> · <a href="docs/images/planner-mobile.webp">Mobile</a> · <a href="#pdf-guidebooks">PDF preview</a><br>
+  <sub>Sample itinerary · Map data ©2026 Google · Routes: <a href="https://project-osrm.org/">OSRM</a> / <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a></sub>
+</p>
+
+Travel-Planner is a locally run trip planning app. It keeps source code in git
+and real trip data in a private local cache, then renders a two-pane UI:
+itinerary days on the left, the map and routes on the right. Agents can edit
+the structured trip files, recompute timing, create what-if snapshots, and
+export a shareable PDF guidebook.
 
 ## Quickstart
 
@@ -261,6 +270,13 @@ This keeps what-if planning cheap: branch a plan, try a rearrangement, compare
 it with the original, and switch back without losing either version.
 
 ## PDF guidebooks
+
+<p align="center">
+  <a href="docs/images/pdf-overview.webp"><img src="docs/images/pdf-overview.webp" width="48%" alt="Page 1 of the exported A4 guide: San Francisco and Marin route overview"></a>
+  <a href="docs/images/pdf-itinerary.webp"><img src="docs/images/pdf-itinerary.webp" width="48%" alt="Page 4 of the same guide: the Golden Gate route with stop times and driving legs"></a>
+</p>
+
+<p align="center"><sub>Pages 1 and 4 of the same sample PDF · Map data ©2026 Google · Routes: <a href="https://project-osrm.org/">OSRM</a> / <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a></sub></p>
 
 Create a shareable PDF with reservation summaries, budget, full itinerary text,
 route screenshots, and optional Street View POI thumbnails:
