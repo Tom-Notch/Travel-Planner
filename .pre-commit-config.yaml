@@ -36,6 +36,14 @@ repos:
       - id: check-json
         exclude: ^web/(tsconfig|components|package)\.json$ # JSONC files
 
+  - repo: local
+    hooks:
+      - id: no-underscore-root
+        name: Reject root files starting with an underscore
+        entry: Move this file under a suitable directory or rename it.
+        language: fail
+        files: ^_[^/]*$
+
   # ── Python: lint + format + import sort (all via ruff) ──────────────
   # Note: gitleaks lives in .github/workflows/gitleaks.yml, not here. The
   # pre-commit hook recompiles gitleaks from Go source on every CI cache
@@ -99,7 +107,3 @@ repos:
     hooks:
       - id: typos
         args: [--write-changes]
-        # Generated GeoJSON + diff.json contain scraped listing descriptions
-        # and SHA-derived listing IDs that look like English typos to
-        # crate-ci/typos and get auto-rewritten. None of it is our spelling.
-        exclude: ^web/public/data/.*\.(geojson|json)$
